@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
+use cosmic_text::{Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
 
 /// The Arabic font, shipped with the app.
 pub const ARABIC_FONT: &[u8] = include_bytes!("../assets/NotoSansArabic-Regular.ttf");
@@ -26,11 +26,20 @@ pub const LATIN_FONT: &[u8] = include_bytes!("../assets/NotoSans-Regular.ttf");
 /// The family the shipped Latin font registers itself under.
 pub const FAMILY: &str = "Noto Sans";
 
-/// Size and line height for one block of text.
+/// Where the lines sit inside the box they are given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlign {
+    #[default]
+    Start,
+    Center,
+}
+
+/// Size, line height and alignment for one block of text.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
     pub size: f32,
     pub line_height: f32,
+    pub align: TextAlign,
 }
 
 impl TextStyle {
@@ -40,6 +49,16 @@ impl TextStyle {
         Self {
             size,
             line_height: (size * 1.35).round(),
+            align: TextAlign::Start,
+        }
+    }
+
+    /// A style whose lines are centred in the box, which is what a caption
+    /// wants.
+    pub fn centered(size: f32) -> Self {
+        Self {
+            align: TextAlign::Center,
+            ..Self::new(size)
         }
     }
 }
@@ -103,37 +122,103 @@ impl Layout {
     }
 }
 
-/// A block of text drawn into pixels: RGBA, straight alpha, transparent where
-/// there is no ink.
+/// A block of text drawn into pixels: RGBA with **premultiplied** alpha, so a
+/// front end can put it over the picture without knowing what is underneath.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextBitmap {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
     pub right_to_left: bool,
+    /// How many laid-out lines the block has, including any that were cut off.
+    pub lines: usize,
+    /// Where the ink is, recorded while drawing so nobody has to scan for it.
+    ink: Option<(u32, u32, u32, u32)>,
 }
 
 impl TextBitmap {
     /// The box that actually has ink in it, as `(left, top, right, bottom)`.
-    ///
-    /// Used by the tests, and useful when a front end wants to trim a texture.
     pub fn ink_bounds(&self) -> Option<(u32, u32, u32, u32)> {
-        let mut bounds: Option<(u32, u32, u32, u32)> = None;
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let alpha = self.rgba[((y * self.width + x) * 4 + 3) as usize];
-                if alpha == 0 {
-                    continue;
+        self.ink
+    }
+
+    /// Cut the bitmap down to its ink plus `padding` pixels, and put
+    /// `background` behind it.
+    ///
+    /// The padding may reach past the edges of the source bitmap: a block of
+    /// text is drawn exactly as tall as its lines, so the space around it has
+    /// to be added here. A caption is a box around the words, not a full-width
+    /// strip, which is why the front end gets a trimmed bitmap back.
+    pub fn cropped(&self, padding: u32, background: [u8; 4]) -> TextBitmap {
+        let Some((left, top, right, bottom)) = self.ink else {
+            return TextBitmap {
+                width: 0,
+                height: 0,
+                rgba: Vec::new(),
+                right_to_left: self.right_to_left,
+                lines: self.lines,
+                ink: None,
+            };
+        };
+
+        let pad = i64::from(padding);
+        let x0 = i64::from(left) - pad;
+        let y0 = i64::from(top) - pad;
+        let x1 = i64::from(right) + pad + 1;
+        let y1 = i64::from(bottom) + pad + 1;
+        let width = (x1 - x0).max(1) as u32;
+        let height = (y1 - y0).max(1) as u32;
+        let mut rgba = vec![0u8; (width * height * 4) as usize];
+
+        // The background is straight alpha; the source is premultiplied, so it
+        // goes over the background as `source + background * (1 - alpha)`.
+        let background_alpha = f32::from(background[3]) / 255.0;
+        for y in 0..height {
+            for x in 0..width {
+                let index = ((y * width + x) * 4) as usize;
+                let source_x = x0 + i64::from(x);
+                let source_y = y0 + i64::from(y);
+                let inside = source_x >= 0
+                    && source_y >= 0
+                    && source_x < i64::from(self.width)
+                    && source_y < i64::from(self.height);
+
+                let (source_alpha, source_rgb) = if inside {
+                    let source = ((source_y as u32 * self.width + source_x as u32) * 4) as usize;
+                    (
+                        f32::from(self.rgba[source + 3]) / 255.0,
+                        [
+                            self.rgba[source],
+                            self.rgba[source + 1],
+                            self.rgba[source + 2],
+                        ],
+                    )
+                } else {
+                    (0.0, [0, 0, 0])
+                };
+
+                let under = 1.0 - source_alpha;
+                for channel in 0..3 {
+                    let value = f32::from(source_rgb[channel])
+                        + f32::from(background[channel]) * background_alpha * under;
+                    rgba[index + channel] = value.min(255.0) as u8;
                 }
-                bounds = Some(match bounds {
-                    None => (x, y, x, y),
-                    Some((left, top, right, bottom)) => {
-                        (left.min(x), top.min(y), right.max(x), bottom.max(y))
-                    }
-                });
+                let alpha = source_alpha + background_alpha * under;
+                rgba[index + 3] = (alpha * 255.0) as u8;
             }
         }
-        bounds
+
+        // The ink is now the whole box: the text sits inside the padding.
+        let ink = Some((0, 0, width - 1, height - 1));
+
+        TextBitmap {
+            width,
+            height,
+            rgba,
+            right_to_left: self.right_to_left,
+            lines: self.lines,
+            ink,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -236,14 +321,17 @@ impl TextEngine {
         buffer.shape_until_scroll(&mut self.font_system, false);
 
         let mut height: f32 = style.line_height.max(1.0);
+        let mut lines = 0usize;
         for run in buffer.layout_runs() {
             height = height.max(run.line_top + run.line_height);
+            lines += 1;
         }
 
         let bitmap_width = width.ceil() as u32;
         let bitmap_height = height.ceil() as u32;
         let mut rgba = vec![0u8; (bitmap_width as usize) * (bitmap_height as usize) * 4];
         let mut right_to_left = false;
+        let mut ink: Option<(u32, u32, u32, u32)> = None;
 
         for run in buffer.layout_runs() {
             right_to_left = run.rtl;
@@ -275,7 +363,17 @@ impl TextEngine {
                         if x < 0 || y < 0 || x >= bitmap_width as i32 || y >= bitmap_height as i32 {
                             continue;
                         }
-                        let index = ((y as u32 * bitmap_width + x as u32) * 4) as usize;
+                        let (pixel_x, pixel_y) = (x as u32, y as u32);
+                        ink = Some(match ink {
+                            None => (pixel_x, pixel_y, pixel_x, pixel_y),
+                            Some((left, top, right, bottom)) => (
+                                left.min(pixel_x),
+                                top.min(pixel_y),
+                                right.max(pixel_x),
+                                bottom.max(pixel_y),
+                            ),
+                        });
+                        let index = ((pixel_y * bitmap_width + pixel_x) * 4) as usize;
                         for channel in 0..3 {
                             let under = f32::from(rgba[index + channel]);
                             let over = f32::from(color[channel]) * alpha;
@@ -293,6 +391,8 @@ impl TextEngine {
             height: bitmap_height,
             rgba,
             right_to_left,
+            lines,
+            ink,
         }
     }
 
@@ -383,11 +483,15 @@ impl TextEngine {
             Metrics::new(style.size.max(1.0), style.line_height.max(1.0)),
         );
         buffer.set_size(Some(max_width.max(1.0)), None);
+        let align = match style.align {
+            TextAlign::Start => None,
+            TextAlign::Center => Some(Align::Center),
+        };
         buffer.set_text(
             text,
             &Attrs::new().family(Family::Name(FAMILY)),
             Shaping::Advanced,
-            None,
+            align,
         );
         buffer
     }

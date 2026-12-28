@@ -16,5 +16,6 @@ player-ffmpeg.workspace = true
 player-video-ffmpeg.workspace = true
 player-playback.workspace = true
 player-text.workspace = true
+player-overlay.workspace = true
 player-audio-symphonia.workspace = true
 player-captions.workspace = true

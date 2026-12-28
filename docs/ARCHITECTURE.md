@@ -217,6 +217,29 @@ Arabic line lands near the end of the text.
 window. Until the interface is built in Arabic, egui's own text stays for
 English-only labels.
 
+### The caption layer
+
+`player-overlay` turns a cue into what a viewer sees. A caption is not a string:
+it has to be laid out in the width it gets, cleaned of the tags subtitle files
+carry (`<i>`, `{\an8}`, `\N`), kept to two lines, put in a box so it stays
+readable over a bright scene, and placed inside the safe area at the bottom.
+
+The rules, each one a test:
+
+- a cue longer than two lines keeps the **last** two, which is what a viewer
+  expects while the speaker is still talking;
+- the box hugs the words rather than spanning the screen, and the padding is
+  added around the ink (a text bitmap is only as tall as its lines);
+- the font size is a fraction of the picture height (5.2%), clamped to 14-64 px,
+  so 720p and 1080p both look right;
+- the box never leaves the picture, at any size;
+- the same cue asked for twice comes from a small cache, because a paused frame
+  asks every frame.
+
+Measured in a release build at 1280x720: **0.83 ms** for a new two-line Arabic
+caption, **0.37 ms** for the same one again, and 32 ms for the first draw of the
+process (the font system is built once). A two-line box is about 1070x120 px.
+
 ## Threads
 
 No heavy work on the UI thread:

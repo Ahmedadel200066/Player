@@ -16,6 +16,7 @@ use player_ffmpeg::FfprobeBackend;
 use player_media::{
     AudioEngine, AudioOutput, Backend, MediaError, NullOutput, OutputFormat, StubBackend,
 };
+use player_overlay::CaptionLayer;
 use player_playback::{AudioPath, SyncPlayer, Tick};
 use player_text::{TextEngine, TextStyle};
 use player_video_ffmpeg::cache::ThumbnailCache;
@@ -41,6 +42,9 @@ Usage:
   player check <file>     decode the whole file and report whether it is damaged
   player text <string>    lay the string out with the player's text layer and
                           report the lines, the direction and the caret
+  player caption <file.srt> [seconds] [width] [height]
+                          draw the caption on screen at that moment and report
+                          the box, the lines and the cost
   player --version
   player --help
 ";
@@ -99,6 +103,27 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "check" => check(source_argument(args)?),
         "text" => text(source_argument(args)?),
+        "caption" => {
+            let seconds = args
+                .get(2)
+                .map(|value| value.parse::<f64>())
+                .transpose()
+                .map_err(|_| "the second argument is a moment in seconds".to_owned())?
+                .unwrap_or(0.0);
+            let width = args
+                .get(3)
+                .map(|value| value.parse::<u32>())
+                .transpose()
+                .map_err(|_| "the third argument is the picture width".to_owned())?
+                .unwrap_or(1280);
+            let height = args
+                .get(4)
+                .map(|value| value.parse::<u32>())
+                .transpose()
+                .map_err(|_| "the fourth argument is the picture height".to_owned())?
+                .unwrap_or(720);
+            caption(source_argument(args)?, seconds, width, height)
+        }
         "playback" => {
             let seconds = args
                 .get(2)
@@ -502,6 +527,53 @@ fn sync(source: &str, seconds: f64) -> Result<(), String> {
         format_seconds(last_pts),
         format_seconds(report.audio_played),
         length_gap.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+/// Draw the caption that is on screen at a moment, and report what came out.
+fn caption(source: &str, seconds: f64, width: u32, height: u32) -> Result<(), String> {
+    let text = std::fs::read_to_string(source)
+        .map_err(|error| format!("cannot read {source}: {error}"))?;
+    let track = parse_srt(&text).map_err(|error| format!("{source}: {error}"))?;
+    let position = Duration::from_secs_f64(seconds.max(0.0));
+
+    let started = Instant::now();
+    let mut layer = CaptionLayer::default();
+    let overlay = layer.at(&track, position, width, height);
+    let cost = started.elapsed();
+
+    println!("source:      {source}");
+    println!("cues:        {}", track.len());
+    println!("at:          {}", format_seconds(position));
+    println!("picture:     {width}x{height}");
+
+    let Some(overlay) = overlay else {
+        println!("caption:     nothing on screen at this moment");
+        return Ok(());
+    };
+
+    println!(
+        "caption:     {} line(s), direction {}",
+        overlay.lines,
+        if overlay.bitmap.right_to_left {
+            "right to left"
+        } else {
+            "left to right"
+        }
+    );
+    println!(
+        "box:         {}x{} at ({}, {})",
+        overlay.bitmap.width, overlay.bitmap.height, overlay.x, overlay.y
+    );
+    println!("cost:        {:.2} ms", cost.as_secs_f64() * 1000.0);
+
+    // A second ask for the same moment comes from the cache.
+    let started = Instant::now();
+    let _ = layer.at(&track, position, width, height);
+    println!(
+        "cost again:  {:.3} ms",
+        started.elapsed().as_secs_f64() * 1000.0
     );
     Ok(())
 }

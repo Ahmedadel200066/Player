@@ -343,6 +343,7 @@ dependencies = [
  "player-core",
  "player-ffmpeg",
  "player-media",
+ "player-overlay",
  "player-playback",
  "player-text",
  "player-video-ffmpeg",
@@ -379,6 +380,15 @@ dependencies = [
 [[package]]
 name = "player-media"
 version = "0.1.0"
+
+[[package]]
+name = "player-overlay"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "player-captions",
+ "player-text",
+]
 
 [[package]]
 name = "player-playback"

@@ -1,0 +1,13 @@
+[package]
+name = "player-overlay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "On-screen text: caption lines laid out, boxed and placed on the picture."
+
+[dependencies]
+player-text.workspace = true
+player-captions.workspace = true
+
+[dev-dependencies]
+image.workspace = true
