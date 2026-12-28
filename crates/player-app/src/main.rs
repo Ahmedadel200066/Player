@@ -17,6 +17,7 @@ use player_media::{
     AudioEngine, AudioOutput, Backend, MediaError, NullOutput, OutputFormat, StubBackend,
 };
 use player_playback::{AudioPath, SyncPlayer, Tick};
+use player_text::{TextEngine, TextStyle};
 use player_video_ffmpeg::cache::ThumbnailCache;
 use player_video_ffmpeg::thumbs::{encode_png, generate, ThumbnailRequest};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
@@ -38,6 +39,8 @@ Usage:
                           play picture and sound together in real time and
                           report how far they drifted
   player check <file>     decode the whole file and report whether it is damaged
+  player text <string>    lay the string out with the player's text layer and
+                          report the lines, the direction and the caret
   player --version
   player --help
 ";
@@ -95,6 +98,7 @@ fn run(args: &[String]) -> Result<(), String> {
             sync(source_argument(args)?, seconds)
         }
         "check" => check(source_argument(args)?),
+        "text" => text(source_argument(args)?),
         "playback" => {
             let seconds = args
                 .get(2)
@@ -498,6 +502,71 @@ fn sync(source: &str, seconds: f64) -> Result<(), String> {
         format_seconds(last_pts),
         format_seconds(report.audio_played),
         length_gap.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+/// Lay a string out with the player's own text layer.
+///
+/// This is the check for Arabic: the line must read right to left, the numbers
+/// and Latin words inside it must keep their own direction, and the caret for
+/// the first character must sit on the right.
+fn text(input: &str) -> Result<(), String> {
+    let mut engine = TextEngine::new();
+    let style = TextStyle::new(20.0);
+    let layout = engine.layout(input, style, 720.0);
+
+    println!("input:       {input}");
+    println!(
+        "direction:   {}",
+        if layout.is_right_to_left() {
+            "right to left"
+        } else {
+            "left to right"
+        }
+    );
+    println!("lines:       {}", layout.lines.len());
+    println!("size:        {:.0}x{:.0} px", layout.width, layout.height);
+
+    for (index, line) in layout.lines.iter().enumerate() {
+        let text = input.get(line.bytes.clone()).unwrap_or("");
+        println!(
+            "  line {index}: {} glyphs, {:.0} px wide, direction {}",
+            line.glyphs.len(),
+            line.width,
+            if line.right_to_left { "rtl" } else { "ltr" }
+        );
+        println!("    text: {text}");
+        if let (Some(first), Some(last)) = (line.glyphs.first(), line.glyphs.last()) {
+            println!(
+                "    first glyph at x={:.1}, last at x={:.1}",
+                first.x, last.x
+            );
+        }
+    }
+
+    if let (Some(start), Some(end)) = (
+        engine.caret(input, style, 720.0, 0),
+        engine.caret(input, style, 720.0, input.len()),
+    ) {
+        println!(
+            "caret:       start x={:.1}, end x={:.1} ({})",
+            start.0,
+            end.0,
+            if start.0 > end.0 {
+                "start on the right, as Arabic reads"
+            } else {
+                "start on the left, as Latin reads"
+            }
+        );
+    }
+
+    let bitmap = engine.render(input, style, 720.0, player_text::WHITE);
+    println!(
+        "bitmap:      {}x{} px, {}",
+        bitmap.width,
+        bitmap.height,
+        if bitmap.is_empty() { "no ink" } else { "drawn" }
     );
     Ok(())
 }

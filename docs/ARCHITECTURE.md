@@ -179,8 +179,43 @@ and dropped rather than buffered.
 
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`, `audio`, `playback`, `thumbs`,
-`bench`, `sync`, `check`. It exists to exercise the layers without a window, and
-it is replaced by the desktop shell, not built on top of it.
+`bench`, `sync`, `check`, `text`. It exists to exercise the layers without a
+window, and it is replaced by the desktop shell, not built on top of it.
+
+## Text and Arabic
+
+egui's text engine cannot lay out Arabic. That is measured, not assumed: with
+egui 0.38.1 and its default fonts, a mixed line is drawn mirrored (including the
+Latin words and the digits: `total 1250 EGP` becomes `PGE 0521 latot`), every
+Arabic character is a missing-glyph box, and the caret for the first character
+sits at the left edge. With an Arabic font added, the glyphs appear but the line
+comes out partly reversed and duplicated. The crate's own source says the same
+thing: `text_layout.rs` notes that script-aware splitting is needed "once
+RTL/bidi support is added".
+
+So text that can be Arabic does not go through egui's layout. `player-text` owns
+it:
+
+- shaping and bidi by `cosmic-text` (HarfBuzz-style shaping, unicode-bidi),
+- two fonts shipped in the binary (Noto Sans, Noto Sans Arabic, SIL OFL), so the
+  same line is laid out on Windows, Android and in the tests,
+- `layout()` answers where every glyph goes, `render()` draws the block into an
+  RGBA bitmap a front end uploads as a texture, `caret()` and `index_at()` map
+  between a byte and a pixel for a text field.
+
+Measured: shaping one caption line costs **1.0 ms**; a 720 px wide line is a
+720x27 bitmap (78 KB) and a wrapped paragraph of three rows is 720x81.
+
+The rules the tests hold it to: an Arabic line starts on the right, digits and
+Latin words inside it keep their own direction, lam-alef becomes one glyph
+(shaping happened), a paragraph wraps inside the width it is given, the caret
+for the first character is on the right, and a click at the left edge of an
+Arabic line lands near the end of the text.
+
+`cargo run -p player-text --example render` writes a PNG of the three cases, and
+`player text "..."` prints the layout, the direction and the caret without a
+window. Until the interface is built in Arabic, egui's own text stays for
+English-only labels.
 
 ## Threads
 

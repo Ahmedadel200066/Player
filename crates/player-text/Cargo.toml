@@ -1,0 +1,12 @@
+[package]
+name = "player-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Text layout with Arabic: shaping, bidi and rasterising, in pure Rust."
+
+[dependencies]
+cosmic-text.workspace = true
+
+[dev-dependencies]
+image.workspace = true
