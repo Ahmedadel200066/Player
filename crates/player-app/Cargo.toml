@@ -1,0 +1,15 @@
+[package]
+name = "player-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Command-line front end for Player; the desktop and Android shells follow."
+
+[[bin]]
+name = "player"
+path = "src/main.rs"
+
+[dependencies]
+player-core.workspace = true
+player-media.workspace = true
+player-captions.workspace = true

@@ -1,0 +1,51 @@
+# Architecture
+
+## The one rule
+
+The interface sends commands and reads events. It never changes playback state itself. `player_core::Player` owns the rules, so Windows, Android and the tests all share one behaviour model.
+
+```text
+UI ──Command──▶ Player (core) ──Event──▶ UI
+                    │
+             Backend / engines (platform)
+```
+
+## Crates
+
+### `player-core`
+`player.rs` holds `PlaybackState`, `Command`, `Event` and `Player`. A command that does not apply in the current state returns `PlayerError::InvalidTransition` instead of being silently ignored; the UI can therefore trust the state it reads.
+
+`settings.rs` holds `Settings` with a `version` field and `serde` defaults. A missing, empty or newer settings file never fails the app: it falls back to defaults and keeps unknown fields out of the way. This is what lets settings survive updates.
+
+### `player-media`
+One trait, `Backend`, with `name()` and `probe()`. `MediaInfo` describes duration, video, audio and subtitle tracks. `StubBackend` reports a synthetic layout for a supported extension so the rest of the app can be built and tested before a real decoder exists. The Windows backend will use FFmpeg; the Android backend MediaCodec, both behind this trait.
+
+### `player-captions`
+`Cue` and `CueTrack` are the timeline types shared by file subtitles and live captions. `parse_srt` and `to_srt` are strict about malformed input and report the line number. `AsrEngine` and `Translator` are the seams for speech recognition and translation, so a local model and a cloud service are interchangeable.
+
+### `player-app`
+A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
+
+## Threads
+
+No heavy work on the UI thread:
+
+- decode thread: demux and decode, hands frames and PCM forward;
+- render thread: presents frames and captions;
+- audio thread: owns the output device;
+- caption thread: takes audio chunks, runs recognition, optionally translation, and emits cues.
+
+Each thread reports back as events; none of them mutates shared state directly.
+
+## Adding a backend
+
+1. New crate, for example `crates/player-ffmpeg`.
+2. Implement `player_media::Backend`.
+3. Pick it per target in `player-app`.
+4. Nothing in `player-core` or the UI changes.
+
+## Deliberate omissions
+
+- No GUI dependency yet: the desktop shell choice is a decision for the owner, and the core does not need it.
+- No `license` field in the manifests: the licence is the owner's choice.
+- `StubBackend` returns placeholder values; it is scaffolding, not a decoder.

@@ -1,0 +1,10 @@
+[package]
+name = "player-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Playback state machine, commands, events and settings for Player."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

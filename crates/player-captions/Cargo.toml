@@ -1,0 +1,8 @@
+[package]
+name = "player-captions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Subtitle tracks, SRT parsing and the live caption pipeline seams."
+
+[dependencies]
