@@ -127,12 +127,113 @@ pub trait AudioSource {
     fn seek(&mut self, position: Duration) -> Result<(), MediaError>;
 }
 
+/// The format an output device has to accept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputFormat {
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+/// A device that plays decoded audio.
+pub trait AudioOutput {
+    /// Short name, for logs and the about screen.
+    fn name(&self) -> &'static str;
+    /// Open the default device in this format.
+    fn open(&self, format: OutputFormat) -> Result<Box<dyn OutputStream>, MediaError>;
+}
+
+/// One open output stream.
+pub trait OutputStream {
+    /// Queue a block of audio. Blocks until there is room for it.
+    fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError>;
+    /// Stop playing and drop what is queued.
+    fn pause(&mut self) -> Result<(), MediaError>;
+    /// Resume after [`OutputStream::pause`].
+    fn resume(&mut self) -> Result<(), MediaError>;
+    /// 0.0 is silent, 1.0 is full scale.
+    fn set_volume(&mut self, level: f32);
+    /// How much audio has actually been played.
+    fn position(&self) -> Duration;
+    /// Audio queued but not played yet.
+    fn queued(&self) -> Duration;
+}
+
 /// Opens audio streams for one format family or platform.
 pub trait AudioEngine {
     /// Short name, for logs and the about screen.
     fn name(&self) -> &'static str;
     /// Open `source` for decoding.
     fn open(&self, source: &str) -> Result<Box<dyn AudioSource>, MediaError>;
+}
+
+/// An output with no device behind it.
+///
+/// Used by tests, by the command line on a machine without a sound card, and as
+/// the reference implementation of what a stream must do: audio handed to it
+/// counts as played immediately, so timing in the rest of the app stays honest.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NullOutput;
+
+impl AudioOutput for NullOutput {
+    fn name(&self) -> &'static str {
+        "null"
+    }
+
+    fn open(&self, format: OutputFormat) -> Result<Box<dyn OutputStream>, MediaError> {
+        if format.sample_rate == 0 || format.channels == 0 {
+            return Err(MediaError::Unreadable(
+                "the output format has no channels or sample rate".to_owned(),
+            ));
+        }
+        Ok(Box::new(NullStream {
+            volume: 1.0,
+            ..NullStream::default()
+        }))
+    }
+}
+
+/// The stream [`NullOutput`] hands out.
+#[derive(Debug, Default)]
+pub struct NullStream {
+    played: Duration,
+    volume: f32,
+    paused: bool,
+}
+
+impl OutputStream for NullStream {
+    fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError> {
+        if chunk.channels == 0 {
+            return Err(MediaError::Unreadable(
+                "the chunk has no channels".to_owned(),
+            ));
+        }
+        if !self.paused {
+            self.played += chunk.duration();
+        }
+        Ok(())
+    }
+
+    fn pause(&mut self) -> Result<(), MediaError> {
+        self.paused = true;
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), MediaError> {
+        self.paused = false;
+        Ok(())
+    }
+
+    fn set_volume(&mut self, level: f32) {
+        self.volume = level.clamp(0.0, 1.0);
+    }
+
+    fn position(&self) -> Duration {
+        self.played
+    }
+
+    fn queued(&self) -> Duration {
+        Duration::ZERO
+    }
 }
 
 /// Placeholder backend used until the platform decoders are wired in.
@@ -212,6 +313,45 @@ mod tests {
         };
         assert_eq!(empty.frames(), 0);
         assert_eq!(empty.duration(), Duration::ZERO);
+    }
+
+    #[test]
+    fn the_null_output_plays_what_it_is_given() {
+        let output = NullOutput;
+        let mut stream = output
+            .open(OutputFormat {
+                sample_rate: 8_000,
+                channels: 1,
+            })
+            .expect("open");
+
+        let chunk = PcmChunk {
+            samples: vec![0.0; 1_600],
+            sample_rate: 8_000,
+            channels: 1,
+        };
+        stream.play(&chunk).expect("play");
+        assert_eq!(stream.position(), Duration::from_millis(200));
+        assert_eq!(stream.queued(), Duration::ZERO);
+
+        stream.pause().expect("pause");
+        stream.play(&chunk).expect("play while paused");
+        assert_eq!(stream.position(), Duration::from_millis(200));
+
+        stream.resume().expect("resume");
+        stream.play(&chunk).expect("play");
+        assert_eq!(stream.position(), Duration::from_millis(400));
+    }
+
+    #[test]
+    fn a_broken_output_format_is_refused() {
+        let output = NullOutput;
+        assert!(output
+            .open(OutputFormat {
+                sample_rate: 0,
+                channels: 2
+            })
+            .is_err());
     }
 
     #[test]

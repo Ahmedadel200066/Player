@@ -82,6 +82,38 @@ background and is cached afterwards. Per-position thumbnails on hover (the way
 `mpv`'s thumbfast does it) will reuse the same sampling code once the window
 exists.
 
+### `player-audio-cpal`
+The real output device, through cpal. It lives outside the workspace because
+building it needs the platform's audio headers (ALSA on Linux, nothing extra on
+Windows), so its own CI job installs them and builds it on both systems while
+the rest of the project keeps building everywhere.
+
+The design is a bounded queue: `play` blocks once half a second of audio is
+waiting, so a decoder running ahead cannot grow memory without limit, and
+`position` reports what the device actually played rather than what was decoded.
+`NullOutput` in `player-media` implements the same trait for tests and for
+machines with no sound card.
+
+### Thumbnail cache
+`cache.rs` keeps generated previews on disk, keyed by the file's path, size and
+modification time, so a re-cut file never shows the old previews and a second
+look costs nothing: 0.42 s to generate 30 previews of a 1080p clip, 0.00 s from
+the cache (248 KiB on disk). A damaged cache counts as a miss, never as an
+error.
+
+### Measured performance
+`player bench` reports the numbers on the machine it runs on. On this build
+machine (release build, 4K downscaled to 1920 wide for the interface):
+
+| File | Probe | Open | First frame | Decode | Frame | Memory |
+|---|---|---|---|---|---|---|
+| 3840x2160 | 25 ms | 34 ms | 86 ms | 138 fps | 7.9 MiB | 18.8 MB |
+| 1920x1080 | 17 ms | 27 ms | 47 ms | 306 fps | 7.9 MiB | 18.8 MB |
+
+Decoding 4K at 138 fps leaves about 4.5x headroom over realtime playback at
+30 fps, and resident memory stays under 20 MB because frames are handed over
+and dropped rather than buffered.
+
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
 

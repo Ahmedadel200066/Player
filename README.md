@@ -24,7 +24,8 @@ The usual players each get one thing right and the rest wrong: `mpv` is fast but
 | Playlist (next/previous, repeat off/all/one) | working, unit-tested |
 | Headless playback loop (video + audio in sync) | working: 30 fps measured, +0.02s drift over 3s |
 | Problems as data (stable codes + plain sentence) | working, ready for translation |
-| Timeline thumbnails (seek-bar previews) | working: 30 previews of a 1080p clip in 0.39 s |
+| Timeline thumbnails (seek-bar previews) | working: 30 previews of a 1080p clip in 0.42 s, then 0.00 s from cache |
+| Audio output device | written (cpal); built and checked by its own CI job on Windows and Linux |
 | Desktop window (egui) | wiring only; the visual design waits for the owner's reference |
 | Live captions and translation | not started |
 | Android | not started |
@@ -39,6 +40,7 @@ crates/
   player-ffmpeg/           container probing through ffprobe
   player-audio-symphonia/  pure-Rust audio decoding
   player-video-ffmpeg/     video frames from the bundled ffmpeg binary
+  player-audio-cpal/       real audio output (own CI job: needs the platform's audio headers)
   player-app/              command-line front end
 docs/
   ARCHITECTURE.md          why the project is split this way
@@ -60,6 +62,7 @@ cargo run -p player-app -- audio song.flac    # decode the audio track
 cargo run -p player-app -- subs film.srt      # parse a subtitle file
 cargo run -p player-app -- playback film.mkv 3 # play 3 seconds headlessly, report fps and drift
 cargo run -p player-app -- thumbs film.mkv     # sample the timeline, report the cost
+cargo run -p player-app -- bench film.mkv      # open, first frame, decode speed, memory
 ```
 
 ## Ground rules

@@ -12,8 +12,10 @@
 //! through the FFmpeg libraries is a later optimisation, behind the same
 //! [`VideoEngine`] trait.
 
+pub mod cache;
 pub mod thumbs;
 
+pub use cache::{Manifest, ThumbnailCache};
 pub use thumbs::{encode_png, generate as generate_thumbnails, Thumbnail, ThumbnailRequest};
 
 use std::io::Read;
@@ -113,13 +115,18 @@ impl FfmpegVideoEngine {
         &self.binary
     }
 
-    fn scale_filter(&self, width: u32) -> String {
-        if width > self.max_width {
-            // -2 keeps the aspect ratio and rounds to an even height.
-            format!("scale={}:-2", self.max_width)
-        } else {
-            "scale=trunc(iw/2)*2:trunc(ih/2)*2".to_owned()
+    /// The size frames are decoded at: never wider than `max_width`, always
+    /// even (raw video needs whole chroma blocks), aspect ratio kept.
+    fn frame_size(&self, width: u32, height: u32) -> (u32, u32) {
+        let width = width.max(2);
+        let height = height.max(2);
+        if width <= self.max_width {
+            return (width & !1, height & !1);
         }
+        let target_width = self.max_width & !1;
+        let scaled_height =
+            (f64::from(height) * f64::from(target_width) / f64::from(width)).round();
+        (target_width, ((scaled_height as u32).max(2)) & !1)
     }
 }
 
@@ -135,10 +142,18 @@ impl VideoEngine for FfmpegVideoEngine {
             .video
             .ok_or_else(|| MediaError::Unsupported(format!("{source} has no video track")))?;
 
+        // Decode straight to the size the interface will show. The reported
+        // size must be the decoded size, not the file's, or the reader would
+        // ask for the wrong number of bytes per frame.
+        let (width, height) = self.frame_size(info.width, info.height);
+        let mut info = info;
+        info.width = width;
+        info.height = height;
+
         let mut session = FfmpegVideoSession {
             binary: self.binary.clone(),
             source: source.to_owned(),
-            filter: self.scale_filter(info.width.max(2)),
+            filter: format!("scale={width}:{height}"),
             child: None,
             info,
             index: 0,

@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# Built by its own CI job: it needs the platform's audio development files.
+exclude = ["crates/player-audio-cpal"]
 members = [
     "crates/player-core",
     "crates/player-media",

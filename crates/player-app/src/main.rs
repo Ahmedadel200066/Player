@@ -14,6 +14,7 @@ use player_captions::{parse_srt, to_srt};
 use player_core::{Command, Player, Problem};
 use player_ffmpeg::FfprobeBackend;
 use player_media::{AudioEngine, Backend, MediaError, StubBackend};
+use player_video_ffmpeg::cache::ThumbnailCache;
 use player_video_ffmpeg::thumbs::{encode_png, generate, ThumbnailRequest};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
 
@@ -29,6 +30,7 @@ Usage:
                           play the file headlessly and report the pipeline's speed
   player thumbs <file> [interval_ms]
                           sample the timeline and report the preview cost
+  player bench <file>     measure open, first frame, decode speed and memory
   player --version
   player --help
 ";
@@ -63,6 +65,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "play" => play(source_argument(args)?),
         "subs" => subs(source_argument(args)?),
         "audio" => audio(source_argument(args)?),
+        "bench" => bench(source_argument(args)?),
         "thumbs" => {
             let interval = args
                 .get(2)
@@ -281,6 +284,97 @@ fn playback(path: &str, seconds: f64) -> Result<(), String> {
     Ok(())
 }
 
+fn bench(path: &str) -> Result<(), String> {
+    let probe = player_ffmpeg::FfprobeBackend::discover()
+        .ok_or_else(|| "ffprobe was not found; set PLAYER_FFPROBE or install it".to_owned())?;
+
+    let started = Instant::now();
+    let media = probe.probe(path).map_err(|error| describe(&error, path))?;
+    let probe_time = started.elapsed();
+
+    let video = media
+        .video
+        .clone()
+        .ok_or_else(|| format!("[no_video_track] {path} has no video track"))?;
+
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
+
+    let started = Instant::now();
+    let mut session = engine
+        .open(path, Duration::ZERO)
+        .map_err(|error| describe(&error, path))?;
+    let open_time = started.elapsed();
+
+    let started = Instant::now();
+    let first = session
+        .next_frame()
+        .map_err(|error| describe(&error, path))?;
+    let first_frame_time = started.elapsed();
+
+    let frame_mb = first
+        .as_ref()
+        .map(|frame| frame.rgba.len() as f64 / (1024.0 * 1024.0))
+        .unwrap_or(0.0);
+
+    let started = Instant::now();
+    let mut decoded = first.is_some() as u32;
+    while decoded < 60 {
+        match session
+            .next_frame()
+            .map_err(|error| describe(&error, path))?
+        {
+            Some(_) => decoded += 1,
+            None => break,
+        }
+    }
+    let decode_time = started.elapsed();
+
+    println!("source:       {path}");
+    println!(
+        "video:        {}x{} at {:.2} fps",
+        video.width, video.height, video.fps
+    );
+    println!("probe:        {:.1} ms", probe_time.as_secs_f64() * 1000.0);
+    println!("open:         {:.1} ms", open_time.as_secs_f64() * 1000.0);
+    println!(
+        "first frame:  {:.1} ms",
+        first_frame_time.as_secs_f64() * 1000.0
+    );
+    if decoded > 0 && decode_time.as_secs_f64() > 0.0 {
+        println!(
+            "decode:       {decoded} frames in {:.2}s ({:.1} fps)",
+            decode_time.as_secs_f64(),
+            f64::from(decoded) / decode_time.as_secs_f64()
+        );
+    }
+    println!("frame size:   {frame_mb:.1} MiB of RGBA");
+    println!("memory:       {}", memory_line());
+    Ok(())
+}
+
+fn thumbnail_cache_dir() -> std::path::PathBuf {
+    match std::env::var("PLAYER_CACHE_DIR") {
+        Ok(dir) => std::path::PathBuf::from(dir),
+        Err(_) => std::env::temp_dir().join("player-thumbnails"),
+    }
+}
+
+/// Resident memory of this process, when the platform can tell us.
+fn memory_line() -> String {
+    match std::fs::read_to_string("/proc/self/status") {
+        Ok(status) => {
+            for line in status.lines() {
+                if let Some(value) = line.strip_prefix("VmRSS:") {
+                    return format!("{} resident", value.trim());
+                }
+            }
+            "unknown".to_owned()
+        }
+        Err(_) => "not reported on this platform".to_owned(),
+    }
+}
+
 fn thumbs(path: &str, interval_ms: Option<u64>) -> Result<(), String> {
     let engine = FfmpegVideoEngine::discover()
         .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
@@ -304,8 +398,23 @@ fn thumbs(path: &str, interval_ms: Option<u64>) -> Result<(), String> {
     request.width = 160;
 
     let started = Instant::now();
-    let thumbnails = generate(engine.binary(), path, &video, &request)
-        .map_err(|error| describe(&error, path))?;
+    let cache = ThumbnailCache::new(thumbnail_cache_dir());
+    let cached = if cache.is_fresh(path) {
+        cache.load(path)
+    } else {
+        None
+    };
+    let from_cache = cached.is_some();
+
+    let thumbnails = match cached {
+        Some(thumbnails) => thumbnails,
+        None => {
+            let generated = generate(engine.binary(), path, &video, &request)
+                .map_err(|error| describe(&error, path))?;
+            let _ = cache.store(path, &request, &generated);
+            generated
+        }
+    };
     let elapsed = started.elapsed();
 
     let mut bytes = 0usize;
@@ -316,6 +425,11 @@ fn thumbs(path: &str, interval_ms: Option<u64>) -> Result<(), String> {
     }
 
     println!("source:     {path}");
+    println!(
+        "cache:      {} ({})",
+        if from_cache { "hit" } else { "miss" },
+        cache.dir().display()
+    );
     println!("video:      {}x{}", video.width, video.height);
     println!("interval:   {:.2}s", request.interval.as_secs_f64());
     println!("thumbnails: {}", thumbnails.len());

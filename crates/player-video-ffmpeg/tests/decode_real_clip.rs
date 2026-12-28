@@ -77,6 +77,28 @@ fn seeking_restarts_at_the_new_position() {
 }
 
 #[test]
+fn frames_are_decoded_at_the_capped_width() {
+    let Some(engine) = FfmpegVideoEngine::discover() else {
+        eprintln!("skipping: ffmpeg is not installed on this machine");
+        return;
+    };
+
+    // The clip is 320x240; ask for at most 160 pixels wide.
+    let engine = engine.with_max_width(160);
+    let mut session = engine
+        .open(&fixture("clip.mp4"), Duration::ZERO)
+        .expect("open the clip");
+
+    assert_eq!(session.info().width, 160);
+    assert_eq!(session.info().height, 120);
+
+    let frame = session.next_frame().expect("decode").expect("a frame");
+    assert_eq!(frame.width, 160);
+    assert_eq!(frame.height, 120);
+    assert_eq!(frame.rgba.len(), 160 * 120 * 4);
+}
+
+#[test]
 fn a_file_without_video_is_refused() {
     let Some(engine) = FfmpegVideoEngine::discover() else {
         eprintln!("skipping: ffmpeg is not installed on this machine");

@@ -9,3 +9,5 @@ description = "Video decoding for Player by driving the bundled ffmpeg binary."
 player-media.workspace = true
 player-ffmpeg.workspace = true
 image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
