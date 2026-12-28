@@ -1,0 +1,10 @@
+[package]
+name = "player-video-ffmpeg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Video decoding for Player by driving the bundled ffmpeg binary."
+
+[dependencies]
+player-media.workspace = true
+player-ffmpeg.workspace = true

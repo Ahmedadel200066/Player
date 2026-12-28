@@ -15,6 +15,12 @@ UI ──Command──▶ Player (core) ──Event──▶ UI
 ### `player-core`
 `player.rs` holds `PlaybackState`, `Command`, `Event` and `Player`. A command that does not apply in the current state returns `PlayerError::InvalidTransition` instead of being silently ignored; the UI can therefore trust the state it reads.
 
+`watch_later.rs` is the resume store: one JSON file keyed by the path the user
+opened, with two rules that matter in practice — a position in the first few
+seconds is not remembered, and a position within the last 30 seconds removes the
+entry instead of resuming it. A damaged store falls back to empty rather than
+failing playback.
+
 `settings.rs` holds `Settings` with a `version` field and `serde` defaults. A missing, empty or newer settings file never fails the app: it falls back to defaults and keeps unknown fields out of the way. This is what lets settings survive updates.
 
 ### `player-media`
@@ -44,6 +50,17 @@ for Windows and Android alike and can be tested anywhere.
 Two decisions are deliberate: a damaged packet is skipped rather than failing
 the file, and the decoder reports the codec name (`aac`, `flac`, `pcm`) instead
 of a numeric id so the UI can show something readable.
+
+### `player-video-ffmpeg`
+Video frames come from the `ffmpeg` binary the app ships with: it decodes any
+container ffmpeg was built with and writes raw RGBA to stdout, one frame at a
+time. No headers and no linker step, so the same code runs on Windows and
+Android. Two consequences are deliberate and documented in the crate: frames
+carry a computed timestamp (index ÷ frame rate) rather than a container
+timestamp, and a seek restarts the decoder at the requested position. Frames are
+capped at 1920 pixels wide by default to bound memory on 4K files.
+Hardware-accelerated decoding through the FFmpeg libraries is a later
+optimisation behind the same `VideoEngine` trait.
 
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.

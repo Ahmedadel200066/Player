@@ -148,6 +148,19 @@ impl Player {
         self.rate
     }
 
+    /// Take the duration the media backend read from the file.
+    ///
+    /// Probing happens after the source is opened, so the duration arrives
+    /// separately; a clamped seek then knows where the end is.
+    pub fn set_duration(&mut self, duration: Option<Duration>) {
+        self.duration = duration;
+        if let (Some(duration), true) = (duration, self.position > Duration::ZERO) {
+            if self.position > duration {
+                self.position = duration;
+            }
+        }
+    }
+
     /// Run one command, or explain why it does not apply.
     pub fn dispatch(&mut self, command: Command) -> Result<(), PlayerError> {
         match command {
@@ -344,6 +357,19 @@ mod tests {
             player.dispatch(Command::Pause),
             Err(PlayerError::InvalidTransition { .. })
         ));
+    }
+
+    #[test]
+    fn the_probed_duration_is_applied_and_pulls_a_stray_position_back() {
+        let mut player = opened();
+        player
+            .dispatch(Command::Seek {
+                position: Duration::from_secs(120),
+            })
+            .expect("seek");
+        player.set_duration(Some(Duration::from_secs(90)));
+        assert_eq!(player.duration(), Some(Duration::from_secs(90)));
+        assert_eq!(player.position(), Duration::from_secs(90));
     }
 
     #[test]

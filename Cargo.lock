@@ -126,6 +126,14 @@ name = "player-media"
 version = "0.1.0"
 
 [[package]]
+name = "player-video-ffmpeg"
+version = "0.1.0"
+dependencies = [
+ "player-ffmpeg",
+ "player-media",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
