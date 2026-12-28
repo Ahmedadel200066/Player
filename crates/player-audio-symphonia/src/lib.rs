@@ -8,6 +8,12 @@
 //! `f32` blocks through [`player_media::AudioSource`]. Damaged packets are
 //! skipped instead of failing the whole file, because a single bad packet in a
 //! download should not end playback.
+//!
+//! Symphonia panics on some damaged containers (a truncated Matroska file is the
+//! one seen so far: its reader unwraps an unread header). A player must not
+//! disappear because a download was cut short, so every call into Symphonia is
+//! guarded: a panic becomes a normal read error, the stream is marked dead, and
+//! the rest of the app carries on with the picture.
 
 use std::fs::File;
 use std::path::Path;
@@ -33,7 +39,9 @@ impl AudioEngine for SymphoniaEngine {
     }
 
     fn open(&self, source: &str) -> Result<Box<dyn AudioSource>, MediaError> {
-        Ok(Box::new(SymphoniaSource::open(source)?))
+        let source = source.to_owned();
+        let opened = guard("opening the file", move || SymphoniaSource::open(&source))?;
+        Ok(Box::new(opened))
     }
 }
 
@@ -43,6 +51,9 @@ pub struct SymphoniaSource {
     decoder: Box<dyn Decoder>,
     track_id: u32,
     info: AudioInfo,
+    /// Set when Symphonia gave up on the file: the stream then reads as ended
+    /// instead of being asked again.
+    dead: bool,
 }
 
 impl SymphoniaSource {
@@ -97,6 +108,7 @@ impl SymphoniaSource {
                 channels,
                 codec: codec.unwrap_or_else(|| extension_label(path)),
             },
+            dead: false,
         })
     }
 }
@@ -107,6 +119,46 @@ impl AudioSource for SymphoniaSource {
     }
 
     fn next_chunk(&mut self) -> Result<Option<PcmChunk>, MediaError> {
+        if self.dead {
+            return Ok(None);
+        }
+        let result = guard("reading the file", || self.read_chunk());
+        if result.is_err() {
+            self.dead = true;
+        }
+        result
+    }
+
+    fn seek(&mut self, position: Duration) -> Result<(), MediaError> {
+        if self.dead {
+            return Err(MediaError::Unreadable(
+                "this file could not be read any further".to_owned(),
+            ));
+        }
+        let target = position;
+        let sought = guard("seeking", || {
+            self.format
+                .seek(
+                    SeekMode::Accurate,
+                    SeekTo::Time {
+                        time: Time::new(target.as_secs(), f64::from(target.subsec_nanos()) / 1e9),
+                        track_id: Some(self.track_id),
+                    },
+                )
+                .map_err(|error| MediaError::Unreadable(format!("cannot seek: {error}")))?;
+            self.decoder.reset();
+            Ok(())
+        });
+        if sought.is_err() {
+            self.dead = true;
+        }
+        sought
+    }
+}
+
+impl SymphoniaSource {
+    /// The unguarded read loop: one packet, one decoded block.
+    fn read_chunk(&mut self) -> Result<Option<PcmChunk>, MediaError> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(packet) => packet,
@@ -144,19 +196,19 @@ impl AudioSource for SymphoniaSource {
             }
         }
     }
+}
 
-    fn seek(&mut self, position: Duration) -> Result<(), MediaError> {
-        self.format
-            .seek(
-                SeekMode::Accurate,
-                SeekTo::Time {
-                    time: Time::new(position.as_secs(), f64::from(position.subsec_nanos()) / 1e9),
-                    track_id: Some(self.track_id),
-                },
-            )
-            .map_err(|error| MediaError::Unreadable(format!("cannot seek: {error}")))?;
-        self.decoder.reset();
-        Ok(())
+/// Run a call into Symphonia, turning a panic into an ordinary error.
+///
+/// The decoder is third-party code that assumes its own container parsing
+/// succeeded; on a damaged file it can panic. Losing the film is bad, losing the
+/// player is worse.
+fn guard<T>(what: &str, work: impl FnOnce() -> Result<T, MediaError>) -> Result<T, MediaError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
+        Ok(result) => result,
+        Err(_) => Err(MediaError::Unreadable(format!(
+            "the audio reader gave up while {what}; the file looks damaged"
+        ))),
     }
 }
 
@@ -242,6 +294,13 @@ fn extension_label(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_inside_the_decoder_becomes_an_error() {
+        let result: Result<(), MediaError> = guard("testing", || panic!("boom"));
+        let error = result.expect_err("a panic must not escape");
+        assert!(error.to_string().contains("damaged"));
+    }
 
     #[test]
     fn opening_a_file_that_is_not_audio_fails_with_a_reason() {

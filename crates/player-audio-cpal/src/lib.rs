@@ -163,6 +163,10 @@ where
 }
 
 impl OutputStream for CpalStream {
+    fn name(&self) -> &'static str {
+        "cpal"
+    }
+
     fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError> {
         if chunk.channels == 0 {
             return Err(MediaError::Unreadable("the chunk has no channels".to_owned()));

@@ -16,6 +16,7 @@ pub mod cache;
 pub mod thumbs;
 
 pub use cache::{Manifest, ThumbnailCache};
+pub use player_media::{VideoEngine, VideoFrame, VideoSession};
 pub use thumbs::{encode_png, generate as generate_thumbnails, Thumbnail, ThumbnailRequest};
 
 use std::io::Read;
@@ -31,37 +32,6 @@ pub const FFMPEG_ENV: &str = "PLAYER_FFMPEG";
 
 /// Default executable name.
 pub const DEFAULT_FFMPEG: &str = "ffmpeg";
-
-/// One decoded frame, as RGBA8 pixels in row-major order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoFrame {
-    pub width: u32,
-    pub height: u32,
-    /// Frame number since the session started or the last seek.
-    pub index: u64,
-    /// Where this frame sits on the timeline.
-    pub pts: Duration,
-    pub rgba: Vec<u8>,
-}
-
-/// What every video backend has to provide.
-pub trait VideoEngine {
-    /// Short name, for logs and the about screen.
-    fn name(&self) -> &'static str;
-    /// Open `source` at `position`.
-    fn open(&self, source: &str, position: Duration) -> Result<Box<dyn VideoSession>, MediaError>;
-}
-
-/// One open video stream.
-pub trait VideoSession {
-    fn info(&self) -> &VideoInfo;
-    /// The next frame, or `None` at the end of the stream.
-    fn next_frame(&mut self) -> Result<Option<VideoFrame>, MediaError>;
-    /// Restart decoding at `position`.
-    fn seek(&mut self, position: Duration) -> Result<(), MediaError>;
-    /// Where the next frame will be.
-    fn position(&self) -> Duration;
-}
 
 /// Decodes through the `ffmpeg` binary.
 #[derive(Debug, Clone)]

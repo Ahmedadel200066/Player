@@ -59,3 +59,86 @@ fn seeking_moves_the_playhead() {
         "seeking near the end must leave fewer frames, got {frames}"
     );
 }
+
+/// A download cut in half: Symphonia's Matroska reader panics on the header it
+/// could not read, so this is the regression test for the guard that turns that
+/// panic into an ordinary error.
+#[test]
+fn a_truncated_matroska_file_is_an_error_not_a_crash() {
+    use std::process::Command;
+
+    let Some(ffmpeg) = ffmpeg_path() else {
+        eprintln!("skipping: ffmpeg is not installed on this machine");
+        return;
+    };
+
+    let mut path = std::env::temp_dir();
+    path.push(format!("player-truncated-{}.mkv", std::process::id()));
+    let status = Command::new(&ffmpeg)
+        .args([
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            "2",
+            "-c:a",
+            "libopus",
+        ])
+        .arg(&path)
+        .status()
+        .expect("run ffmpeg");
+    if !status.success() {
+        eprintln!("skipping: this ffmpeg cannot write opus");
+        return;
+    }
+
+    let bytes = std::fs::read(&path).expect("read the generated file");
+    let cut = &bytes[..bytes.len() * 55 / 100];
+    std::fs::write(&path, cut).expect("write the cut file");
+    let source = path.to_string_lossy().to_string();
+
+    // Either the open refuses it or the read does; neither may panic.
+    match SymphoniaEngine.open(&source) {
+        Ok(mut stream) => {
+            let mut blocks = 0;
+            loop {
+                match stream.next_chunk() {
+                    Ok(Some(_)) => {
+                        blocks += 1;
+                        assert!(blocks < 100_000, "the stream never ended");
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        assert!(
+                            error.to_string().contains("damaged")
+                                || error.to_string().contains("cannot"),
+                            "unexpected error: {error}"
+                        );
+                        break;
+                    }
+                }
+            }
+        }
+        Err(error) => assert!(
+            error.to_string().contains("damaged") || error.to_string().contains("cannot"),
+            "unexpected error: {error}"
+        ),
+    }
+
+    let _ = std::fs::remove_file(&path);
+}
+
+/// The ffmpeg on this machine, if there is one.
+fn ffmpeg_path() -> Option<String> {
+    let candidate = std::env::var("PLAYER_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_owned());
+    std::process::Command::new(&candidate)
+        .arg("-version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|_| candidate)
+}

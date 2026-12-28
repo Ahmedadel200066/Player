@@ -144,6 +144,9 @@ pub trait AudioOutput {
 
 /// One open output stream.
 pub trait OutputStream {
+    /// Short name of what is behind this stream, for logs and for deciding
+    /// whether its position reflects what a listener hears.
+    fn name(&self) -> &'static str;
     /// Queue a block of audio. Blocks until there is room for it.
     fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError>;
     /// Stop playing and drop what is queued.
@@ -164,6 +167,37 @@ pub trait AudioEngine {
     fn name(&self) -> &'static str;
     /// Open `source` for decoding.
     fn open(&self, source: &str) -> Result<Box<dyn AudioSource>, MediaError>;
+}
+
+/// One decoded frame, as RGBA8 pixels in row-major order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFrame {
+    pub width: u32,
+    pub height: u32,
+    /// Frame number since the session started or the last seek.
+    pub index: u64,
+    /// Where this frame sits on the timeline.
+    pub pts: Duration,
+    pub rgba: Vec<u8>,
+}
+
+/// What every video backend has to provide.
+pub trait VideoEngine {
+    /// Short name, for logs and the about screen.
+    fn name(&self) -> &'static str;
+    /// Open `source` at `position`.
+    fn open(&self, source: &str, position: Duration) -> Result<Box<dyn VideoSession>, MediaError>;
+}
+
+/// One open video stream.
+pub trait VideoSession {
+    fn info(&self) -> &VideoInfo;
+    /// The next frame, or `None` at the end of the stream.
+    fn next_frame(&mut self) -> Result<Option<VideoFrame>, MediaError>;
+    /// Restart decoding at `position`.
+    fn seek(&mut self, position: Duration) -> Result<(), MediaError>;
+    /// Where the next frame will be.
+    fn position(&self) -> Duration;
 }
 
 /// An output with no device behind it.
@@ -201,6 +235,10 @@ pub struct NullStream {
 }
 
 impl OutputStream for NullStream {
+    fn name(&self) -> &'static str {
+        "null"
+    }
+
     fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError> {
         if chunk.channels == 0 {
             return Err(MediaError::Unreadable(

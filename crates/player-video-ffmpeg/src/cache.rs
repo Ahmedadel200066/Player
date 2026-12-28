@@ -160,10 +160,115 @@ impl ThumbnailCache {
         Ok(())
     }
 
+    /// How much disk the cache is using.
+    pub fn total_bytes(&self) -> u64 {
+        self.sets().iter().map(|set| set.bytes).sum()
+    }
+
+    /// Delete the oldest sets until the cache fits in `budget` bytes.
+    ///
+    /// A cache with no limit grows until the disk is full, and a folder the user
+    /// cannot find is the wrong place to put that. This is called after storing
+    /// a new set, so the cache stays inside its budget without the player ever
+    /// having to think about it during playback.
+    pub fn prune(&self, budget: u64) -> Result<u64, MediaError> {
+        let mut sets = self.sets();
+        let mut total: u64 = sets.iter().map(|set| set.bytes).sum();
+        if total <= budget {
+            return Ok(0);
+        }
+
+        // Oldest first: the film watched longest ago is the one whose previews
+        // are least likely to be wanted next.
+        sets.sort_by(|a, b| a.oldest.cmp(&b.oldest).then_with(|| a.key.cmp(&b.key)));
+
+        let mut freed = 0u64;
+        for set in sets {
+            if total <= budget {
+                break;
+            }
+            for path in self.files_of(&set.key) {
+                let size = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                if fs::remove_file(&path).is_ok() {
+                    freed += size;
+                }
+            }
+            total = total.saturating_sub(set.bytes);
+        }
+        Ok(freed)
+    }
+
     fn manifest(&self, source: &str) -> Option<Manifest> {
         let text = fs::read_to_string(self.manifest_path(source)).ok()?;
         serde_json::from_str(&text).ok()
     }
+}
+
+/// One cached set: a manifest plus the images it names.
+#[derive(Debug, Clone)]
+struct CacheSet {
+    key: String,
+    bytes: u64,
+    oldest: SystemTime,
+}
+
+impl ThumbnailCache {
+    /// The sets on disk, with their size and the time the oldest file in each
+    /// was written.
+    fn sets(&self) -> Vec<CacheSet> {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return Vec::new();
+        };
+        let mut sets: std::collections::BTreeMap<String, CacheSet> =
+            std::collections::BTreeMap::new();
+
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Some(key) = key_of_file(&name) else {
+                continue;
+            };
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            let set = sets.entry(key.clone()).or_insert(CacheSet {
+                key,
+                bytes: 0,
+                oldest: modified,
+            });
+            set.bytes += metadata.len();
+            if modified < set.oldest {
+                set.oldest = modified;
+            }
+        }
+
+        sets.into_values().collect()
+    }
+
+    /// Every file that belongs to one set.
+    fn files_of(&self, key: &str) -> Vec<PathBuf> {
+        let mut files = vec![self.dir.join(format!("{key}.json"))];
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return files;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if key_of_file(&name).as_deref() == Some(key) && name.ends_with(".png") {
+                files.push(entry.path());
+            }
+        }
+        files
+    }
+}
+
+/// The set a cache file belongs to: `<key>.json` or `<key>-0000.png`.
+fn key_of_file(name: &str) -> Option<String> {
+    if let Some(key) = name.strip_suffix(".json") {
+        return Some(key.to_owned());
+    }
+    let stem = name.strip_suffix(".png")?;
+    let (key, _) = stem.rsplit_once('-')?;
+    Some(key.to_owned())
 }
 
 /// A stable key for a source path: FNV-1a, so no extra dependency is needed.
@@ -281,6 +386,68 @@ mod tests {
         assert!(cache.load(&source).is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pruning_deletes_the_oldest_sets_until_the_budget_fits() {
+        let dir = temp_dir("prune");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let cache = ThumbnailCache::new(&dir);
+
+        let old_media = dir.join("old.bin");
+        let new_media = dir.join("new.bin");
+        fs::write(&old_media, b"old").expect("write");
+        let old = old_media.to_string_lossy().to_string();
+        cache
+            .store(&old, &ThumbnailRequest::default(), &[thumbnail(0, 1)])
+            .expect("store the old set");
+
+        // Make the second set clearly newer than the first.
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&new_media, b"new").expect("write");
+        let new = new_media.to_string_lossy().to_string();
+        cache
+            .store(&new, &ThumbnailRequest::default(), &[thumbnail(0, 2)])
+            .expect("store the new set");
+
+        let total = cache.total_bytes();
+        assert!(total > 0);
+
+        // Budget just enough for one set: the older one goes.
+        let freed = cache.prune(total / 2).expect("prune");
+        assert!(freed > 0, "pruning must report what it freed");
+        assert!(cache.load(&old).is_none(), "the old set was pruned");
+        assert!(cache.load(&new).is_some(), "the new set stayed");
+        assert!(cache.total_bytes() <= total / 2);
+    }
+
+    #[test]
+    fn pruning_under_budget_touches_nothing() {
+        let dir = temp_dir("prune-roomy");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let cache = ThumbnailCache::new(&dir);
+
+        let media = dir.join("media.bin");
+        fs::write(&media, b"pretend video").expect("write");
+        let source = media.to_string_lossy().to_string();
+        cache
+            .store(&source, &ThumbnailRequest::default(), &[thumbnail(0, 3)])
+            .expect("store");
+
+        let before = cache.total_bytes();
+        let freed = cache.prune(before + 1024).expect("prune");
+        assert_eq!(freed, 0);
+        assert_eq!(cache.total_bytes(), before);
+        assert!(cache.load(&source).is_some());
+    }
+
+    #[test]
+    fn a_cache_file_name_maps_back_to_its_set() {
+        assert_eq!(key_of_file("abc.json").as_deref(), Some("abc"));
+        assert_eq!(key_of_file("abc-0007.png").as_deref(), Some("abc"));
+        assert_eq!(key_of_file("notes.txt"), None);
     }
 
     #[test]

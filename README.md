@@ -6,7 +6,7 @@ A media player for Windows and Android, written in Rust.
 
 ![CI](https://github.com/Ahmedadel200066/Player/actions/workflows/ci.yml/badge.svg)
 
-> **Status: early build, no release.** Probing, audio decoding, the playback state machine, the resume store and video decoding through the bundled `ffmpeg` work today. The window (egui) and the rest of the interface are being built. Nothing ships until the owner has tested it.
+> **Status: early build, no release.** Probing, audio decoding, the playback state machine, the resume store, video decoding through the bundled `ffmpeg`, the sync loop that plays picture and sound together, the timeline thumbnails with their disk cache and the damaged-file check work today. The window (egui) and the rest of the interface are being built. Nothing ships until the owner has tested it.
 
 ## Why another player
 
@@ -22,7 +22,9 @@ The usual players each get one thing right and the rest wrong: `mpv` is fast but
 | Playback state machine, settings, SRT parsing | working, unit-tested |
 | Resume positions ("continue where I left off") | working, with rules for finished files |
 | Playlist (next/previous, repeat off/all/one) | working, unit-tested |
-| Headless playback loop (video + audio in sync) | working: 30 fps measured, +0.02s drift over 3s |
+| Sync loop (picture follows the sound, late frames dropped) | working: 90/90 frames shown, 0 dropped, 1 ms worst drift on a 3 s clip |
+| Damaged files (cut download, damage in the middle) | working: `player check` reports where it stops; a truncated Matroska no longer crashes the audio reader |
+| Preview cache location | the app's cache folder (`%LOCALAPPDATA%\player`, `~/.cache/player`), 128 MiB budget, oldest sets pruned |
 | Problems as data (stable codes + plain sentence) | working, ready for translation |
 | Timeline thumbnails (seek-bar previews) | working: 30 previews of a 1080p clip in 0.42 s, then 0.00 s from cache |
 | Audio output device | written (cpal); built and checked by its own CI job on Windows and Linux |
@@ -39,7 +41,8 @@ crates/
   player-captions/         subtitle tracks, SRT parsing, live caption engine seams
   player-ffmpeg/           container probing through ffprobe
   player-audio-symphonia/  pure-Rust audio decoding
-  player-video-ffmpeg/     video frames from the bundled ffmpeg binary
+  player-video-ffmpeg/     video frames from the bundled ffmpeg binary, thumbnails, preview cache
+  player-playback/         the sync loop: one clock for picture and sound
   player-audio-cpal/       real audio output (own CI job: needs the platform's audio headers)
   player-app/              command-line front end
 docs/
@@ -63,6 +66,8 @@ cargo run -p player-app -- subs film.srt      # parse a subtitle file
 cargo run -p player-app -- playback film.mkv 3 # play 3 seconds headlessly, report fps and drift
 cargo run -p player-app -- thumbs film.mkv     # sample the timeline, report the cost
 cargo run -p player-app -- bench film.mkv      # open, first frame, decode speed, memory
+cargo run -p player-app -- sync film.mkv 3     # play picture and sound together, report drift
+cargo run -p player-app -- check film.mkv      # decode everything, say whether it is damaged
 ```
 
 ## Ground rules

@@ -9,6 +9,7 @@ members = [
     "crates/player-ffmpeg",
     "crates/player-audio-symphonia",
     "crates/player-video-ffmpeg",
+    "crates/player-playback",
     "crates/player-app",
 ]
 
@@ -25,6 +26,7 @@ player-captions = { path = "crates/player-captions" }
 player-ffmpeg = { path = "crates/player-ffmpeg" }
 player-audio-symphonia = { path = "crates/player-audio-symphonia" }
 player-video-ffmpeg = { path = "crates/player-video-ffmpeg" }
+player-playback = { path = "crates/player-playback" }
 symphonia = { version = "0.5", features = ["mp3", "flac", "wav", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }

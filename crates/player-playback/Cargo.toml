@@ -1,0 +1,9 @@
+[package]
+name = "player-playback"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Keeps picture and sound on one clock: the sync loop both front ends drive."
+
+[dependencies]
+player-media.workspace = true

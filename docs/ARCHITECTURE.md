@@ -30,6 +30,13 @@ repeat modes, so both front ends agree on what happens at the end of a list.
 English sentence) instead of a finished string, because the wording and the
 language belong to the interface.
 
+`paths.rs` answers one question for every platform: where does this app keep its
+files? Settings go in the roaming config folder, previews in the local cache
+folder, and the rules for Windows, macOS and Linux are written once and tested
+for all three on one machine. `logging.rs` sends a panic to a log file in the
+cache folder instead of the console, so a file that damages the decoder never
+prints a stack trace over the player's own output.
+
 ### `player-media`
 One trait, `Backend`, with `name()` and `probe()`. `MediaInfo` describes duration, video, audio and subtitle tracks. `StubBackend` reports a synthetic layout for a supported extension so the rest of the app can be built and tested before a real decoder exists. The Windows backend will use FFmpeg; the Android backend MediaCodec, both behind this trait.
 
@@ -101,6 +108,62 @@ look costs nothing: 0.42 s to generate 30 previews of a 1080p clip, 0.00 s from
 the cache (248 KiB on disk). A damaged cache counts as a miss, never as an
 error.
 
+It lives in the app's cache folder (`player_core::paths`), not in a temporary
+folder, so it survives a restart and can be found and deleted by the user. The
+budget is 128 MiB: after a new set is stored the oldest sets are pruned until
+the folder fits, so a player left running for months cannot fill a disk.
+
+### `player-playback`
+The sync loop, and the one place that decides what to do with a frame:
+
+```rust
+pub fn decide(frame_pts: Duration, clock: Duration, tuning: &Tuning) -> FrameDecision
+```
+
+Sound is the clock. A listener notices a repeated or missing frame far less than
+a gap in the sound, so audio is never interrupted to let the picture catch up:
+
+| Situation | Result |
+|---|---|
+| frame more than `lead` (10 ms) ahead of the clock | wait for it |
+| frame within `late` (40 ms) behind the clock | show it |
+| frame later than that | drop it, keep the sound clean |
+
+Audio is kept at most `buffer` (500 ms) ahead of the clock, which is what stops a
+fast decoder from filling memory. The loop is a state machine the caller ticks
+with the current time, so it needs no thread, no sleep and no device to be
+tested: the tests drive fake streams and check the decisions.
+
+Measured with `player sync` on this build machine:
+
+| File | Wall | Frames | Dropped | Worst drift |
+|---|---|---|---|---|
+| 320x240, 3 s | 2.97 s | 90 of 90 | 0 | 1 ms |
+| 1920x1080, 3 s | 3.00 s | 90 of 90 | 0 | 4 ms |
+| 3840x2160, 2 s | 2.00 s | 60 of 60 | 0 | 15 ms |
+
+On a machine with a real device the audio position is the clock; the command
+line here has no sound card, so it follows the wall clock and says so in its
+output. The 4K run is the interesting one: decoding still keeps up after the
+frame is scaled to 1920 wide, with 15 ms of drift instead of a stall.
+
+### Damaged files
+A cut download must give a clear answer, not a crash and not a silent stop.
+`player check` walks every frame and every audio block, compares what arrived
+with what the header promised, and reports where the file stops. Two bugs came
+out of this work and are fixed:
+
+- Symphonia's Matroska reader panics on a truncated file. Every call into it is
+  now guarded, the panic becomes an ordinary read error, the stream is marked
+  dead, and playback carries on with the picture.
+- A panic used to print a stack trace over the player's output. Panics now go to
+  `logs/player.log` in the cache folder; `RUST_BACKTRACE=1` still prints them.
+
+Measured on this machine: a 3 s clip cut to 60% is refused with a `[corrupt_file]`
+problem; damage in the middle of the media data still decodes the frames before
+it and reports the sound stopping at 2.7 s of 3.0 s; a truncated Matroska file
+reports 0 of 120 frames and exits cleanly instead of crashing.
+
 ### Measured performance
 `player bench` reports the numbers on the machine it runs on. On this build
 machine (release build, 4K downscaled to 1920 wide for the interface):
@@ -115,7 +178,9 @@ Decoding 4K at 138 fps leaves about 4.5x headroom over realtime playback at
 and dropped rather than buffered.
 
 ### `player-app`
-A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
+A command-line shell: `probe`, `play`, `subs`, `audio`, `playback`, `thumbs`,
+`bench`, `sync`, `check`. It exists to exercise the layers without a window, and
+it is replaced by the desktop shell, not built on top of it.
 
 ## Threads
 

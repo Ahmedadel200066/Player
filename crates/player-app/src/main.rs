@@ -13,7 +13,10 @@ use player_audio_symphonia::SymphoniaEngine;
 use player_captions::{parse_srt, to_srt};
 use player_core::{Command, Player, Problem};
 use player_ffmpeg::FfprobeBackend;
-use player_media::{AudioEngine, Backend, MediaError, StubBackend};
+use player_media::{
+    AudioEngine, AudioOutput, Backend, MediaError, NullOutput, OutputFormat, StubBackend,
+};
+use player_playback::{AudioPath, SyncPlayer, Tick};
 use player_video_ffmpeg::cache::ThumbnailCache;
 use player_video_ffmpeg::thumbs::{encode_png, generate, ThumbnailRequest};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
@@ -31,11 +34,19 @@ Usage:
   player thumbs <file> [interval_ms]
                           sample the timeline and report the preview cost
   player bench <file>     measure open, first frame, decode speed and memory
+  player sync <file> [seconds]
+                          play picture and sound together in real time and
+                          report how far they drifted
+  player check <file>     decode the whole file and report whether it is damaged
   player --version
   player --help
 ";
 
 fn main() -> ExitCode {
+    // A damaged file must never print a stack trace over the player's output.
+    let paths = player_core::paths::for_app("player");
+    player_core::logging::install_panic_log(paths.cache.join("logs").join("player.log"));
+
     let args: Vec<String> = env::args().skip(1).collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -74,6 +85,16 @@ fn run(args: &[String]) -> Result<(), String> {
                 .map_err(|_| "the second argument is an interval in milliseconds".to_owned())?;
             thumbs(source_argument(args)?, interval)
         }
+        "sync" => {
+            let seconds = args
+                .get(2)
+                .map(|value| value.parse::<f64>())
+                .transpose()
+                .map_err(|_| "the second argument is a number of seconds".to_owned())?
+                .unwrap_or(3.0);
+            sync(source_argument(args)?, seconds)
+        }
+        "check" => check(source_argument(args)?),
         "playback" => {
             let seconds = args
                 .get(2)
@@ -353,12 +374,293 @@ fn bench(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Play picture and sound together, in real time, and report the drift.
+fn sync(source: &str, seconds: f64) -> Result<(), String> {
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
+    let probe = FfprobeBackend::discover()
+        .ok_or_else(|| "ffprobe was not found; set PLAYER_FFPROBE or install it".to_owned())?;
+    let media = probe
+        .probe(source)
+        .map_err(|error| describe(&error, source))?;
+    let video = media
+        .video
+        .clone()
+        .ok_or_else(|| format!("[no_video_track] {source} has no video track"))?;
+
+    let session = engine
+        .open(source, Duration::ZERO)
+        .map_err(|error| describe(&error, source))?;
+
+    let mut audio_note = "none".to_owned();
+    let audio = match &media.audio {
+        None => None,
+        Some(info) => match SymphoniaEngine.open(source) {
+            Ok(audio) => {
+                let format = OutputFormat {
+                    sample_rate: info.sample_rate.max(1),
+                    channels: info.channels.max(1),
+                };
+                match NullOutput.open(format) {
+                    Ok(output) => {
+                        audio_note = format!("{} Hz, {} ch", format.sample_rate, format.channels);
+                        Some(AudioPath {
+                            source: audio,
+                            output,
+                        })
+                    }
+                    Err(error) => {
+                        audio_note = format!("not opened: {error}");
+                        None
+                    }
+                }
+            }
+            Err(error) => {
+                audio_note = format!("not decoded: {error}");
+                None
+            }
+        },
+    };
+
+    let limit = Duration::from_secs_f64(seconds.max(0.1));
+    let mut player = SyncPlayer::new(session, audio);
+    let started = Instant::now();
+    let mut shown = 0u64;
+    let mut last_pts = Duration::ZERO;
+
+    loop {
+        let clock = started.elapsed();
+        if clock >= limit {
+            break;
+        }
+        match player
+            .tick(clock)
+            .map_err(|error| describe(&error, source))?
+        {
+            Tick::Frame(frame) => {
+                shown += 1;
+                last_pts = frame.pts;
+                if frame.pts >= limit {
+                    break;
+                }
+            }
+            Tick::Wait(delay) => {
+                let left = limit.saturating_sub(started.elapsed());
+                if left.is_zero() {
+                    break;
+                }
+                std::thread::sleep(delay.min(left).min(Duration::from_millis(50)));
+            }
+            Tick::Done => break,
+        }
+    }
+
+    let wall = started.elapsed();
+    let report = player.report();
+
+    println!("source:      {source}");
+    println!(
+        "video:       {}x{} at {:.2} fps",
+        video.width, video.height, video.fps
+    );
+    println!("audio:       {audio_note}");
+    println!("clock:       {:?}", report.clock);
+    println!("wall:        {:.2}s", wall.as_secs_f64());
+    println!("picture at:  {}", format_seconds(last_pts));
+    println!("frames:      {shown} shown, {} dropped", report.dropped);
+    if wall.as_secs_f64() > 0.0 {
+        println!(
+            "rate:        {:.1} frames/s of real time",
+            shown as f64 / wall.as_secs_f64()
+        );
+    }
+    println!(
+        "audio:       {:.2}s played",
+        report.audio_played.as_secs_f64()
+    );
+    if report.clock == player_playback::ClockSource::Caller && audio_note != "none" {
+        println!(
+            "note:        no sound device on this run, so `played` is what the output was handed"
+        );
+    }
+    println!(
+        "drift:       {:.0} ms behind at worst",
+        report.max_drift.as_secs_f64() * 1000.0
+    );
+    // How long each track is, which is the file's business, not the sync's.
+    let length_gap = if report.audio_played > last_pts {
+        report.audio_played - last_pts
+    } else {
+        last_pts - report.audio_played
+    };
+    println!(
+        "lengths:     picture {} / sound {} ({:.0} ms apart)",
+        format_seconds(last_pts),
+        format_seconds(report.audio_played),
+        length_gap.as_secs_f64() * 1000.0
+    );
+    Ok(())
+}
+
+/// Decode the whole file and say whether it is intact.
+///
+/// A damaged download must give a clear answer instead of a crash or a silent
+/// stop halfway: this walks every frame and every audio block and compares what
+/// it got with what the header promised.
+fn check(source: &str) -> Result<(), String> {
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
+    let probe = FfprobeBackend::discover()
+        .ok_or_else(|| "ffprobe was not found; set PLAYER_FFPROBE or install it".to_owned())?;
+    let media = probe
+        .probe(source)
+        .map_err(|error| describe(&error, source))?;
+
+    println!("source:      {source}");
+    if let Some(duration) = media.duration {
+        println!("duration:    {:.2}s", duration.as_secs_f64());
+    }
+
+    let mut damaged = Vec::new();
+
+    if let Some(video) = &media.video {
+        let mut session = engine
+            .open(source, Duration::ZERO)
+            .map_err(|error| describe(&error, source))?;
+        let mut frames = 0u64;
+        let mut last = Duration::ZERO;
+        let mut stop_reason = "end of stream";
+        loop {
+            match session.next_frame() {
+                Ok(Some(frame)) => {
+                    frames += 1;
+                    last = frame.pts;
+                }
+                Ok(None) => break,
+                Err(error) => {
+                    stop_reason = "decoder error";
+                    damaged.push(describe(&error, source));
+                    break;
+                }
+            }
+            if frames > 5_000_000 {
+                stop_reason = "stopped after five million frames";
+                break;
+            }
+        }
+
+        let expected = media
+            .duration
+            .map(|duration| (duration.as_secs_f64() * f64::from(video.fps)).round() as u64);
+        println!(
+            "video:       {frames} frames, last at {} ({stop_reason})",
+            format_seconds(last)
+        );
+        if let Some(expected) = expected {
+            let got = frames as f64;
+            let wanted = expected as f64;
+            if wanted > 0.0 && got < wanted * 0.95 {
+                println!(
+                    "video:       expected about {expected} frames; {:.0}% arrived",
+                    got / wanted * 100.0
+                );
+                damaged.push(
+                    Problem::CorruptFile {
+                        source: source.to_owned(),
+                        detail: format!(
+                            "the picture stops at {} of {:.1}s",
+                            format_seconds(last),
+                            media.duration.unwrap_or_default().as_secs_f64()
+                        ),
+                    }
+                    .fallback_message()
+                    .to_owned(),
+                );
+            } else {
+                println!("video:       complete");
+            }
+        }
+    } else {
+        println!("video:       none");
+    }
+
+    if let Some(audio) = &media.audio {
+        match SymphoniaEngine.open(source) {
+            Ok(mut stream) => {
+                let mut chunks = 0u64;
+                let mut played = Duration::ZERO;
+                let mut stop_reason = "end of stream";
+                loop {
+                    match stream.next_chunk() {
+                        Ok(Some(chunk)) => {
+                            chunks += 1;
+                            played += chunk.duration();
+                        }
+                        Ok(None) => break,
+                        Err(error) => {
+                            stop_reason = "decoder error";
+                            damaged.push(describe(&error, source));
+                            break;
+                        }
+                    }
+                    if chunks > 10_000_000 {
+                        break;
+                    }
+                }
+                println!(
+                    "audio:       {} Hz, {} ch, {chunks} blocks, {:.2}s decoded ({stop_reason})",
+                    audio.sample_rate,
+                    audio.channels,
+                    played.as_secs_f64()
+                );
+                if let Some(duration) = media.duration {
+                    if played.as_secs_f64() < duration.as_secs_f64() * 0.95 {
+                        damaged.push(
+                            Problem::CorruptFile {
+                                source: source.to_owned(),
+                                detail: format!(
+                                    "the sound stops at {:.1}s of {:.1}s",
+                                    played.as_secs_f64(),
+                                    duration.as_secs_f64()
+                                ),
+                            }
+                            .fallback_message()
+                            .to_owned(),
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                println!("audio:       could not be opened: {error}");
+                damaged.push(describe(&error, source));
+            }
+        }
+    } else {
+        println!("audio:       none");
+    }
+
+    if damaged.is_empty() {
+        println!("verdict:     intact");
+    } else {
+        println!("verdict:     damaged");
+        for problem in damaged {
+            println!("problem:     {problem}");
+        }
+    }
+    Ok(())
+}
+
+/// Where timeline previews are kept: the app's cache folder, unless the
+/// environment points somewhere else (tests, portable installs).
 fn thumbnail_cache_dir() -> std::path::PathBuf {
     match std::env::var("PLAYER_CACHE_DIR") {
         Ok(dir) => std::path::PathBuf::from(dir),
-        Err(_) => std::env::temp_dir().join("player-thumbnails"),
+        Err(_) => player_core::paths::for_app("player").thumbnail_dir(),
     }
 }
+
+/// How much disk previews may use before the oldest sets are deleted.
+const THUMBNAIL_CACHE_BUDGET: u64 = 128 * 1024 * 1024;
 
 /// Resident memory of this process, when the platform can tell us.
 fn memory_line() -> String {
@@ -412,6 +714,7 @@ fn thumbs(path: &str, interval_ms: Option<u64>) -> Result<(), String> {
             let generated = generate(engine.binary(), path, &video, &request)
                 .map_err(|error| describe(&error, path))?;
             let _ = cache.store(path, &request, &generated);
+            let _ = cache.prune(THUMBNAIL_CACHE_BUDGET);
             generated
         }
     };
