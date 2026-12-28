@@ -4,6 +4,8 @@
 
 A media player for Windows and Android, written in Rust.
 
+**Working name.** "Player" is a temporary name until the first release; the project has not shipped yet.
+
 ![CI](https://github.com/Ahmedadel200066/Player/actions/workflows/ci.yml/badge.svg)
 
 > **Status: early build, no release.** Probing, audio decoding, the playback state machine, the resume store, video decoding through the bundled `ffmpeg`, the sync loop that plays picture and sound together, the timeline thumbnails with their disk cache, the damaged-file check and the Arabic text layer work today. The window (egui) and the rest of the interface are being built. Nothing ships until the owner has tested it.
