@@ -16,6 +16,7 @@ crates/
   player-media/     media probing and decoding seam + a stub backend
   player-captions/  subtitle tracks, SRT parsing, live caption engine seams
   player-ffmpeg/    FFmpeg backend: reads containers through ffprobe
+  player-audio-symphonia/  pure-Rust audio decoding (no C dependency)
   player-app/       command-line front end (the desktop and Android shells follow)
 docs/
   ARCHITECTURE.md   why the project is split this way
@@ -34,6 +35,7 @@ cargo test --workspace
 cargo run -p player-app -- probe film.mkv
 cargo run -p player-app -- play film.mkv
 cargo run -p player-app -- subs film.srt
+cargo run -p player-app -- audio song.flac
 ```
 
 ## Ground rules

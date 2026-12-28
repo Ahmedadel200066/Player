@@ -9,10 +9,11 @@ use std::env;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use player_audio_symphonia::SymphoniaEngine;
 use player_captions::{parse_srt, to_srt};
 use player_core::{Command, Player};
 use player_ffmpeg::FfprobeBackend;
-use player_media::{Backend, StubBackend};
+use player_media::{AudioEngine, Backend, StubBackend};
 
 const USAGE: &str = "\
 Player 0.1.0
@@ -21,6 +22,7 @@ Usage:
   player probe <file>     read a media file and print what it contains
   player play <file>      run a scripted playback session and print the events
   player subs <file.srt>  parse a subtitle file and print its cues
+  player audio <file>     decode the audio track and report what came out
   player --version
   player --help
 ";
@@ -54,6 +56,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "probe" => probe(source_argument(args)?),
         "play" => play(source_argument(args)?),
         "subs" => subs(source_argument(args)?),
+        "audio" => audio(source_argument(args)?),
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -140,6 +143,33 @@ fn subs(path: &str) -> Result<(), String> {
         );
     }
     println!("rewritten: {} bytes of SRT", to_srt(&track).len());
+    Ok(())
+}
+
+fn audio(path: &str) -> Result<(), String> {
+    let engine = SymphoniaEngine;
+    let mut source = engine.open(path).map_err(|error| error.to_string())?;
+    let info = source.info().clone();
+
+    println!("backend:  {}", engine.name());
+    println!("source:   {path}");
+    println!(
+        "audio:    {} Hz, {} channel(s) ({})",
+        info.sample_rate, info.channels, info.codec
+    );
+
+    let mut frames = 0usize;
+    let mut chunks = 0usize;
+    let mut total = Duration::ZERO;
+    while let Some(chunk) = source.next_chunk().map_err(|error| error.to_string())? {
+        chunks += 1;
+        frames += chunk.frames();
+        total += chunk.duration();
+    }
+    println!(
+        "decoded:  {frames} frame(s) in {chunks} chunk(s), {:.2}s of audio",
+        total.as_secs_f64()
+    );
     Ok(())
 }
 

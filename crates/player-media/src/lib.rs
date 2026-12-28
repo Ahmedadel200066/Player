@@ -89,6 +89,52 @@ pub fn is_supported(source: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// One block of decoded audio, interleaved as `f32` in the range -1.0 to 1.0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PcmChunk {
+    pub samples: Vec<f32>,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+impl PcmChunk {
+    /// Number of frames (samples per channel) in this block.
+    pub fn frames(&self) -> usize {
+        if self.channels == 0 {
+            0
+        } else {
+            self.samples.len() / usize::from(self.channels)
+        }
+    }
+
+    /// How much playback time this block covers.
+    pub fn duration(&self) -> Duration {
+        if self.sample_rate == 0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(self.frames() as f64 / f64::from(self.sample_rate))
+        }
+    }
+}
+
+/// An open audio stream. Chunks arrive in order and `None` marks the end.
+pub trait AudioSource {
+    /// Rate, channels and codec of the open stream.
+    fn info(&self) -> &AudioInfo;
+    /// The next block of audio, or `None` at the end of the stream.
+    fn next_chunk(&mut self) -> Result<Option<PcmChunk>, MediaError>;
+    /// Move the stream to `position`.
+    fn seek(&mut self, position: Duration) -> Result<(), MediaError>;
+}
+
+/// Opens audio streams for one format family or platform.
+pub trait AudioEngine {
+    /// Short name, for logs and the about screen.
+    fn name(&self) -> &'static str;
+    /// Open `source` for decoding.
+    fn open(&self, source: &str) -> Result<Box<dyn AudioSource>, MediaError>;
+}
+
 /// Placeholder backend used until the platform decoders are wired in.
 ///
 /// It reports a synthetic track layout for a supported extension and refuses
@@ -147,6 +193,25 @@ mod tests {
         }
         assert!(!is_supported("notes.txt"));
         assert!(!is_supported("no-extension"));
+    }
+
+    #[test]
+    fn pcm_chunks_report_their_frames_and_duration() {
+        let chunk = PcmChunk {
+            samples: vec![0.0; 960],
+            sample_rate: 48_000,
+            channels: 2,
+        };
+        assert_eq!(chunk.frames(), 480);
+        assert!((chunk.duration().as_secs_f64() - 0.01).abs() < 1e-9);
+
+        let empty = PcmChunk {
+            samples: Vec::new(),
+            sample_rate: 0,
+            channels: 0,
+        };
+        assert_eq!(empty.frames(), 0);
+        assert_eq!(empty.duration(), Duration::ZERO);
     }
 
     #[test]

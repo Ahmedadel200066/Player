@@ -9,7 +9,7 @@ Workspace, playback state machine, settings with versioning, SRT parser, media s
 ## Phase 1 — a real player on Windows
 
 Desktop window (video surface, controls, menus), FFmpeg decoding (probing
-through `ffprobe` is done), audio output, A/V sync, smooth seeking, speed control, external subtitles, resume, keyboard shortcuts, clear error messages.
+through `ffprobe` is done; audio decoding through Symphonia is done), audio output, A/V sync, smooth seeking, speed control, external subtitles, resume, keyboard shortcuts, clear error messages.
 
 ## Phase 2 — looks and customisation
 

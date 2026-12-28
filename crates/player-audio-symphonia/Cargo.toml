@@ -1,0 +1,10 @@
+[package]
+name = "player-audio-symphonia"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure-Rust audio decoding for Player, built on Symphonia."
+
+[dependencies]
+player-media.workspace = true
+symphonia.workspace = true

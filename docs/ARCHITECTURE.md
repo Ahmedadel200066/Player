@@ -35,6 +35,16 @@ changes when that happens.
 `PLAYER_FFPROBE`, and returns `None` when it is missing, so the app falls back to
 `StubBackend` on a machine without FFmpeg.
 
+### `player-audio-symphonia`
+The audio path, in pure Rust: Symphonia opens wav, flac, mp3, ogg/vorbis, opus,
+mp4 and mkv audio tracks, and hands out interleaved `f32` blocks through
+`player_media::AudioSource`. No C library and no build script, so it compiles
+for Windows and Android alike and can be tested anywhere.
+
+Two decisions are deliberate: a damaged packet is skipped rather than failing
+the file, and the decoder reports the codec name (`aac`, `flac`, `pcm`) instead
+of a numeric id so the UI can show something readable.
+
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
 

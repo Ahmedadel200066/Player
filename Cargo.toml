@@ -5,6 +5,7 @@ members = [
     "crates/player-media",
     "crates/player-captions",
     "crates/player-ffmpeg",
+    "crates/player-audio-symphonia",
     "crates/player-app",
 ]
 
@@ -19,6 +20,8 @@ player-core = { path = "crates/player-core" }
 player-media = { path = "crates/player-media" }
 player-captions = { path = "crates/player-captions" }
 player-ffmpeg = { path = "crates/player-ffmpeg" }
+player-audio-symphonia = { path = "crates/player-audio-symphonia" }
+symphonia = { version = "0.5", features = ["mp3", "flac", "wav", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
