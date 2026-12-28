@@ -13,5 +13,6 @@ path = "src/main.rs"
 player-core.workspace = true
 player-media.workspace = true
 player-ffmpeg.workspace = true
+player-video-ffmpeg.workspace = true
 player-audio-symphonia.workspace = true
 player-captions.workspace = true

@@ -91,6 +91,7 @@ dependencies = [
  "player-core",
  "player-ffmpeg",
  "player-media",
+ "player-video-ffmpeg",
 ]
 
 [[package]]

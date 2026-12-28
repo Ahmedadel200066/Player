@@ -21,6 +21,9 @@ The usual players each get one thing right and the rest wrong: `mpv` is fast but
 | Video decoding (any codec ffmpeg supports) | working, through the bundled `ffmpeg` binary |
 | Playback state machine, settings, SRT parsing | working, unit-tested |
 | Resume positions ("continue where I left off") | working, with rules for finished files |
+| Playlist (next/previous, repeat off/all/one) | working, unit-tested |
+| Headless playback loop (video + audio in sync) | working: 30 fps measured, +0.02s drift over 3s |
+| Problems as data (stable codes + plain sentence) | working, ready for translation |
 | Desktop window (egui) | wiring only; the visual design waits for the owner's reference |
 | Live captions and translation | not started |
 | Android | not started |
@@ -54,6 +57,7 @@ cargo test --workspace
 cargo run -p player-app -- probe film.mkv     # what is inside the file
 cargo run -p player-app -- audio song.flac    # decode the audio track
 cargo run -p player-app -- subs film.srt      # parse a subtitle file
+cargo run -p player-app -- playback film.mkv 3 # play 3 seconds headlessly, report fps and drift
 ```
 
 ## Ground rules

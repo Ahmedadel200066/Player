@@ -7,13 +7,14 @@
 
 use std::env;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use player_audio_symphonia::SymphoniaEngine;
 use player_captions::{parse_srt, to_srt};
-use player_core::{Command, Player};
+use player_core::{Command, Player, Problem};
 use player_ffmpeg::FfprobeBackend;
-use player_media::{AudioEngine, Backend, StubBackend};
+use player_media::{AudioEngine, Backend, MediaError, StubBackend};
+use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
 
 const USAGE: &str = "\
 Player 0.1.0
@@ -23,6 +24,8 @@ Usage:
   player play <file>      run a scripted playback session and print the events
   player subs <file.srt>  parse a subtitle file and print its cues
   player audio <file>     decode the audio track and report what came out
+  player playback <file> [seconds]
+                          play the file headlessly and report the pipeline's speed
   player --version
   player --help
 ";
@@ -57,6 +60,15 @@ fn run(args: &[String]) -> Result<(), String> {
         "play" => play(source_argument(args)?),
         "subs" => subs(source_argument(args)?),
         "audio" => audio(source_argument(args)?),
+        "playback" => {
+            let seconds = args
+                .get(2)
+                .map(|value| value.parse::<f64>())
+                .transpose()
+                .map_err(|_| "the second argument is a number of seconds".to_owned())?
+                .unwrap_or(3.0);
+            playback(source_argument(args)?, seconds)
+        }
         other => Err(format!("unknown command `{other}`\n\n{USAGE}")),
     }
 }
@@ -171,6 +183,106 @@ fn audio(path: &str) -> Result<(), String> {
         total.as_secs_f64()
     );
     Ok(())
+}
+
+fn playback(path: &str, seconds: f64) -> Result<(), String> {
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
+
+    if !std::path::Path::new(path).exists() {
+        let problem = Problem::FileMissing {
+            source: path.to_owned(),
+        };
+        return Err(format!(
+            "[{}] {}",
+            problem.code(),
+            problem.fallback_message()
+        ));
+    }
+
+    let mut video = engine
+        .open(path, Duration::ZERO)
+        .map_err(|error| describe(&error, path))?;
+
+    let mut audio = SymphoniaEngine.open(path).ok();
+    let sample_rate = audio
+        .as_ref()
+        .map(|source| source.info().sample_rate)
+        .unwrap_or(0);
+
+    let budget = Duration::from_secs_f64(seconds.max(0.1));
+    let started = Instant::now();
+    let mut frames = 0u64;
+    let mut audio_frames = 0u64;
+
+    println!("playing {path} for up to {:.1}s", budget.as_secs_f64());
+    while started.elapsed() < budget {
+        match video.next_frame().map_err(|error| describe(&error, path))? {
+            Some(frame) => {
+                frames += 1;
+                let elapsed = started.elapsed();
+                if frame.pts > elapsed {
+                    std::thread::sleep(frame.pts - elapsed);
+                }
+            }
+            None => break,
+        }
+
+        // Keep the audio side level with the video: one video frame covers
+        // more time than one audio packet, so pull until audio has caught up.
+        if let Some(source) = audio.as_mut() {
+            loop {
+                let audio_seconds = if sample_rate > 0 {
+                    audio_frames as f64 / f64::from(sample_rate)
+                } else {
+                    f64::MAX
+                };
+                if audio_seconds >= video.position().as_secs_f64() {
+                    break;
+                }
+                match source
+                    .next_chunk()
+                    .map_err(|error| describe(&error, path))?
+                {
+                    Some(chunk) => audio_frames += chunk.frames() as u64,
+                    None => break,
+                }
+            }
+        }
+    }
+
+    let elapsed = started.elapsed().as_secs_f64().max(1e-6);
+    let audio_seconds = if sample_rate > 0 {
+        audio_frames as f64 / f64::from(sample_rate)
+    } else {
+        0.0
+    };
+
+    println!("video frames: {frames}");
+    println!("measured fps: {:.1}", frames as f64 / elapsed);
+    println!("audio decoded: {audio_seconds:.2}s");
+    println!(
+        "drift: {:+.2}s (video {:.2}s vs audio {:.2}s)",
+        audio_seconds - video.position().as_secs_f64(),
+        video.position().as_secs_f64(),
+        audio_seconds
+    );
+    Ok(())
+}
+
+/// Turn a media failure into a problem with a stable code and a plain sentence.
+fn describe(error: &MediaError, source: &str) -> String {
+    let problem = match error {
+        MediaError::Unsupported(detail) => Problem::UnsupportedFormat {
+            source: source.to_owned(),
+            detail: detail.clone(),
+        },
+        MediaError::Unreadable(detail) => Problem::CorruptFile {
+            source: source.to_owned(),
+            detail: detail.clone(),
+        },
+    };
+    format!("[{}] {}", problem.code(), problem.fallback_message())
 }
 
 #[cfg(test)]

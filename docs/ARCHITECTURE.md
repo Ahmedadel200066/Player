@@ -23,6 +23,13 @@ failing playback.
 
 `settings.rs` holds `Settings` with a `version` field and `serde` defaults. A missing, empty or newer settings file never fails the app: it falls back to defaults and keeps unknown fields out of the way. This is what lets settings survive updates.
 
+`playlist.rs` holds the queue and the rules for next/previous and the three
+repeat modes, so both front ends agree on what happens at the end of a list.
+
+`problem.rs` describes what went wrong as data (a stable code plus a plain
+English sentence) instead of a finished string, because the wording and the
+language belong to the interface.
+
 ### `player-media`
 One trait, `Backend`, with `name()` and `probe()`. `MediaInfo` describes duration, video, audio and subtitle tracks. `StubBackend` reports a synthetic layout for a supported extension so the rest of the app can be built and tested before a real decoder exists. The Windows backend will use FFmpeg; the Android backend MediaCodec, both behind this trait.
 
