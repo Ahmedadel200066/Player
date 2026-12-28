@@ -23,6 +23,18 @@ One trait, `Backend`, with `name()` and `probe()`. `MediaInfo` describes duratio
 ### `player-captions`
 `Cue` and `CueTrack` are the timeline types shared by file subtitles and live captions. `parse_srt` and `to_srt` are strict about malformed input and report the line number. `AsrEngine` and `Translator` are the seams for speech recognition and translation, so a local model and a cloud service are interchangeable.
 
+### `player-ffmpeg`
+The first real backend. It reads a container by running `ffprobe` (the tool that
+ships with FFmpeg) and parsing its JSON, so the app can report duration, codecs,
+resolution, frame rate, audio layout and subtitle tracks without any C build
+dependency. Cover art inside an audio file is ignored as a video track. Decoding
+will call the FFmpeg libraries from this same crate later; nothing above it
+changes when that happens.
+
+`FfprobeBackend::discover()` looks for `ffprobe` on `PATH` or at
+`PLAYER_FFPROBE`, and returns `None` when it is missing, so the app falls back to
+`StubBackend` on a machine without FFmpeg.
+
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
 
@@ -49,3 +61,4 @@ Each thread reports back as events; none of them mutates shared state directly.
 - No GUI dependency yet: the desktop shell choice is a decision for the owner, and the core does not need it.
 - No `license` field in the manifests: the licence is the owner's choice.
 - `StubBackend` returns placeholder values; it is scaffolding, not a decoder.
+  `FfprobeBackend` reports real values but still does not decode or render.

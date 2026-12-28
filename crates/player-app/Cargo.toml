@@ -12,4 +12,5 @@ path = "src/main.rs"
 [dependencies]
 player-core.workspace = true
 player-media.workspace = true
+player-ffmpeg.workspace = true
 player-captions.workspace = true

@@ -15,6 +15,7 @@ crates/
   player-core/      playback state machine, commands, events, settings
   player-media/     media probing and decoding seam + a stub backend
   player-captions/  subtitle tracks, SRT parsing, live caption engine seams
+  player-ffmpeg/    FFmpeg backend: reads containers through ffprobe
   player-app/       command-line front end (the desktop and Android shells follow)
 docs/
   ARCHITECTURE.md   why the project is split this way

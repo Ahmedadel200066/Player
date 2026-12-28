@@ -1,0 +1,10 @@
+[package]
+name = "player-ffmpeg"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "FFmpeg-based backend for Player: reads containers through ffprobe."
+
+[dependencies]
+player-media.workspace = true
+serde_json.workspace = true

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use player_captions::{parse_srt, to_srt};
 use player_core::{Command, Player};
+use player_ffmpeg::FfprobeBackend;
 use player_media::{Backend, StubBackend};
 
 const USAGE: &str = "\
@@ -63,8 +64,17 @@ fn source_argument(args: &[String]) -> Result<&str, String> {
         .ok_or_else(|| format!("a file path is required\n\n{USAGE}"))
 }
 
+/// ffprobe when it is installed, the placeholder backend otherwise, so the
+/// command still runs on a machine without FFmpeg.
+fn backend() -> Box<dyn Backend> {
+    match FfprobeBackend::discover() {
+        Some(backend) => Box::new(backend),
+        None => Box::new(StubBackend),
+    }
+}
+
 fn probe(source: &str) -> Result<(), String> {
-    let backend = StubBackend;
+    let backend = backend();
     let info = backend.probe(source).map_err(|error| error.to_string())?;
 
     println!("backend:  {}", backend.name());
