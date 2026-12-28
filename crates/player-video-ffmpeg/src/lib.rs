@@ -12,6 +12,10 @@
 //! through the FFmpeg libraries is a later optimisation, behind the same
 //! [`VideoEngine`] trait.
 
+pub mod thumbs;
+
+pub use thumbs::{encode_png, generate as generate_thumbnails, Thumbnail, ThumbnailRequest};
+
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

@@ -24,6 +24,7 @@ player-ffmpeg = { path = "crates/player-ffmpeg" }
 player-audio-symphonia = { path = "crates/player-audio-symphonia" }
 player-video-ffmpeg = { path = "crates/player-video-ffmpeg" }
 symphonia = { version = "0.5", features = ["mp3", "flac", "wav", "ogg", "vorbis", "isomp4", "aac", "alac", "mkv"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

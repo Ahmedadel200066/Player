@@ -14,6 +14,7 @@ use player_captions::{parse_srt, to_srt};
 use player_core::{Command, Player, Problem};
 use player_ffmpeg::FfprobeBackend;
 use player_media::{AudioEngine, Backend, MediaError, StubBackend};
+use player_video_ffmpeg::thumbs::{encode_png, generate, ThumbnailRequest};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
 
 const USAGE: &str = "\
@@ -26,6 +27,8 @@ Usage:
   player audio <file>     decode the audio track and report what came out
   player playback <file> [seconds]
                           play the file headlessly and report the pipeline's speed
+  player thumbs <file> [interval_ms]
+                          sample the timeline and report the preview cost
   player --version
   player --help
 ";
@@ -60,6 +63,14 @@ fn run(args: &[String]) -> Result<(), String> {
         "play" => play(source_argument(args)?),
         "subs" => subs(source_argument(args)?),
         "audio" => audio(source_argument(args)?),
+        "thumbs" => {
+            let interval = args
+                .get(2)
+                .map(|value| value.parse::<u64>())
+                .transpose()
+                .map_err(|_| "the second argument is an interval in milliseconds".to_owned())?;
+            thumbs(source_argument(args)?, interval)
+        }
         "playback" => {
             let seconds = args
                 .get(2)
@@ -270,6 +281,68 @@ fn playback(path: &str, seconds: f64) -> Result<(), String> {
     Ok(())
 }
 
+fn thumbs(path: &str, interval_ms: Option<u64>) -> Result<(), String> {
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found; set PLAYER_FFMPEG or install it".to_owned())?;
+
+    let probe = player_ffmpeg::FfprobeBackend::discover()
+        .ok_or_else(|| "ffprobe was not found; set PLAYER_FFPROBE or install it".to_owned())?;
+    let media = probe.probe(path).map_err(|error| describe(&error, path))?;
+    let video = media
+        .video
+        .clone()
+        .ok_or_else(|| format!("[no_video_track] {path} has no video track"))?;
+
+    let mut request = match (interval_ms, media.duration) {
+        (Some(millis), _) => ThumbnailRequest {
+            interval: Duration::from_millis(millis.max(50)),
+            ..ThumbnailRequest::default()
+        },
+        (None, Some(duration)) => ThumbnailRequest::for_duration(duration, 240),
+        (None, None) => ThumbnailRequest::default(),
+    };
+    request.width = 160;
+
+    let started = Instant::now();
+    let thumbnails = generate(engine.binary(), path, &video, &request)
+        .map_err(|error| describe(&error, path))?;
+    let elapsed = started.elapsed();
+
+    let mut bytes = 0usize;
+    for thumbnail in &thumbnails {
+        bytes += encode_png(thumbnail)
+            .map_err(|error| describe(&error, path))?
+            .len();
+    }
+
+    println!("source:     {path}");
+    println!("video:      {}x{}", video.width, video.height);
+    println!("interval:   {:.2}s", request.interval.as_secs_f64());
+    println!("thumbnails: {}", thumbnails.len());
+    if let (Some(first), Some(last)) = (thumbnails.first(), thumbnails.last()) {
+        println!(
+            "size:       {}x{} ({} bytes of RGBA each)",
+            first.width,
+            first.height,
+            first.rgba.len()
+        );
+        println!(
+            "timeline:   {} .. {}",
+            crate::format_seconds(first.pts),
+            crate::format_seconds(last.pts)
+        );
+    }
+    println!("took:       {:.2}s", elapsed.as_secs_f64());
+    if !thumbnails.is_empty() {
+        println!(
+            "png total:  {:.1} KiB ({:.1} KiB each)",
+            bytes as f64 / 1024.0,
+            bytes as f64 / 1024.0 / thumbnails.len() as f64
+        );
+    }
+    Ok(())
+}
+
 /// Turn a media failure into a problem with a stable code and a plain sentence.
 fn describe(error: &MediaError, source: &str) -> String {
     let problem = match error {
@@ -283,6 +356,16 @@ fn describe(error: &MediaError, source: &str) -> String {
         },
     };
     format!("[{}] {}", problem.code(), problem.fallback_message())
+}
+
+fn format_seconds(value: Duration) -> String {
+    let total = value.as_secs();
+    format!(
+        "{}:{:02}:{:02}",
+        total / 3600,
+        (total % 3600) / 60,
+        total % 60
+    )
 }
 
 #[cfg(test)]

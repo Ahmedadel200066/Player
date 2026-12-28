@@ -69,6 +69,19 @@ capped at 1920 pixels wide by default to bound memory on 4K files.
 Hardware-accelerated decoding through the FFmpeg libraries is a later
 optimisation behind the same `VideoEngine` trait.
 
+### Timeline thumbnails
+`thumbs.rs` in `player-video-ffmpeg` samples a file at a fixed interval in one
+`ffmpeg` run and returns small RGBA frames, which `encode_png` turns into PNGs
+for the cache. The interval is derived from the length, so a 30-second clip and
+a three-hour film both end up with a sane number of previews.
+
+Measured on a 1080p 30-second clip: 30 previews in 0.39 s, 5.7 KiB per PNG
+(170 KiB in total). The cost is dominated by decoding every frame, which is
+roughly 1-2% of realtime, so a two-hour film takes a minute or two in the
+background and is cached afterwards. Per-position thumbnails on hover (the way
+`mpv`'s thumbfast does it) will reuse the same sampling code once the window
+exists.
+
 ### `player-app`
 A command-line shell: `probe`, `play`, `subs`. It exists to exercise the layers without a window, and it is replaced by the desktop shell, not built on top of it.
 

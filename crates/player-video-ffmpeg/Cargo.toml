@@ -8,3 +8,4 @@ description = "Video decoding for Player by driving the bundled ffmpeg binary."
 [dependencies]
 player-media.workspace = true
 player-ffmpeg.workspace = true
+image.workspace = true
