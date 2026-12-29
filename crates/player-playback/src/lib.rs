@@ -166,6 +166,35 @@ impl SyncPlayer {
         &self.tuning
     }
 
+    /// Set the loudness of the sound, 0.0 to 1.0.
+    ///
+    /// A file with no sound track ignores it, so the interface can call this
+    /// without asking whether there is audio.
+    pub fn set_volume(&mut self, level: f32) {
+        if let Some(path) = self.audio.as_mut() {
+            path.output.set_volume(level);
+        }
+    }
+
+    /// Stop the sound device where it is.
+    ///
+    /// The picture stops too: a paused player stops asking for frames, so the
+    /// clock it uses is the one the app hands it.
+    pub fn pause(&mut self) -> Result<(), MediaError> {
+        match self.audio.as_mut() {
+            Some(path) => path.output.pause(),
+            None => Ok(()),
+        }
+    }
+
+    /// Resume the sound device after [`SyncPlayer::pause`].
+    pub fn resume(&mut self) -> Result<(), MediaError> {
+        match self.audio.as_mut() {
+            Some(path) => path.output.resume(),
+            None => Ok(()),
+        }
+    }
+
     /// Whether both streams are finished.
     pub fn finished(&self) -> bool {
         self.report.video_finished && self.report.audio_finished
@@ -285,7 +314,9 @@ impl SyncPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use player_media::{AudioInfo, AudioOutput, NullOutput, PcmChunk, VideoInfo};
+    use player_media::{AudioInfo, AudioOutput, NullOutput, OutputStream, PcmChunk, VideoInfo};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     /// A video stream that hands out frames at a fixed rate and then ends.
     struct FakeVideo {
@@ -386,6 +417,76 @@ mod tests {
             self.next = position.as_millis() as u64 / self.chunk_ms;
             Ok(())
         }
+    }
+
+    /// A sound device that remembers what it was told.
+    struct Recording {
+        level: Rc<Cell<f32>>,
+        paused: Rc<Cell<bool>>,
+    }
+
+    impl OutputStream for Recording {
+        fn name(&self) -> &'static str {
+            "recording"
+        }
+
+        fn play(&mut self, _chunk: &PcmChunk) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn pause(&mut self) -> Result<(), MediaError> {
+            self.paused.set(true);
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), MediaError> {
+            self.paused.set(false);
+            Ok(())
+        }
+
+        fn set_volume(&mut self, level: f32) {
+            self.level.set(level.clamp(0.0, 1.0));
+        }
+
+        fn position(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn queued(&self) -> Duration {
+            Duration::ZERO
+        }
+    }
+
+    #[test]
+    fn volume_and_pause_reach_the_sound_device() {
+        let level = Rc::new(Cell::new(1.0f32));
+        let paused = Rc::new(Cell::new(false));
+        let output = Box::new(Recording {
+            level: Rc::clone(&level),
+            paused: Rc::clone(&paused),
+        });
+        let mut player = SyncPlayer::new(
+            Box::new(FakeVideo::new(40, 3)),
+            Some(AudioPath {
+                source: Box::new(FakeAudio::new(10, 5)),
+                output,
+            }),
+        );
+
+        player.set_volume(0.25);
+        assert_eq!(level.get(), 0.25);
+        player.pause().expect("pause");
+        assert!(paused.get());
+        player.resume().expect("resume");
+        assert!(!paused.get());
+    }
+
+    #[test]
+    fn a_file_without_sound_takes_the_same_calls() {
+        let mut player = SyncPlayer::new(Box::new(FakeVideo::new(40, 3)), None);
+        player.set_volume(0.4);
+        player.pause().expect("pause");
+        player.resume().expect("resume");
     }
 
     fn audio_path(chunk_ms: u64, total: u64) -> AudioPath {

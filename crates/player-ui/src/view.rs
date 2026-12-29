@@ -4,9 +4,7 @@
 //! function draws the real window and the preview pictures used to look at it.
 //! Everything here is presentation: the player itself is [`player_core`].
 
-use egui::{
-    Align2, Color32, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
-};
+use egui::{Align2, Color32, FontId, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::theme::{Mode, Palette};
 
@@ -80,10 +78,24 @@ const CONTROLS: f32 = 88.0;
 const SIDEBAR: f32 = 312.0;
 
 /// Draw the whole window into `ui` and report what was clicked.
+/// Where the picture sits, in window coordinates.
+///
+/// The caller needs this to put a caption over the picture: the caption is laid
+/// out in picture pixels and scaled into whatever rectangle the picture got.
+pub fn stage_rect(ui: &Ui) -> Rect {
+    let body = Rect::from_min_max(
+        egui::pos2(ui.max_rect().min.x, ui.max_rect().min.y + HEADER),
+        egui::pos2(ui.max_rect().max.x, ui.max_rect().max.y - CONTROLS),
+    );
+    Rect::from_min_max(
+        body.min + Vec2::new(16.0, 0.0),
+        egui::pos2(body.max.x - SIDEBAR - 8.0, body.max.y),
+    )
+}
+
 pub fn draw(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions) {
     let palette = Palette::of(state.mode);
-    ui.painter()
-        .rect_filled(ui.max_rect(), 0.0, palette.canvas);
+    ui.painter().rect_filled(ui.max_rect(), 0.0, palette.canvas);
 
     header(ui, state, actions, &palette);
 
@@ -91,10 +103,7 @@ pub fn draw(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions) {
         egui::pos2(ui.max_rect().min.x, ui.max_rect().min.y + HEADER),
         egui::pos2(ui.max_rect().max.x, ui.max_rect().max.y - CONTROLS),
     );
-    let stage = Rect::from_min_max(
-        body.min + Vec2::new(16.0, 0.0),
-        egui::pos2(body.max.x - SIDEBAR - 8.0, body.max.y),
-    );
+    let stage = stage_rect(ui);
     let sidebar = Rect::from_min_max(
         egui::pos2(body.max.x - SIDEBAR, body.min.y),
         egui::pos2(body.max.x - 16.0, body.max.y),
@@ -151,10 +160,8 @@ fn header(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: &P
     } else {
         "Dark"
     };
-    let theme_rect = Rect::from_center_size(
-        egui::pos2(x - 34.0, rect.center().y),
-        Vec2::new(68.0, 30.0),
-    );
+    let theme_rect =
+        Rect::from_center_size(egui::pos2(x - 34.0, rect.center().y), Vec2::new(68.0, 30.0));
     if pill(ui, theme_rect, theme_label, palette, false) {
         actions.toggle_theme = true;
         state.mode = match state.mode {
@@ -164,40 +171,71 @@ fn header(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: &P
     }
     x -= 68.0 + 10.0;
 
-    let open_rect = Rect::from_center_size(
-        egui::pos2(x - 40.0, rect.center().y),
-        Vec2::new(80.0, 30.0),
-    );
+    let open_rect =
+        Rect::from_center_size(egui::pos2(x - 40.0, rect.center().y), Vec2::new(80.0, 30.0));
     if pill(ui, open_rect, "Open", palette, true) {
         actions.open = true;
     }
     x -= 80.0 + 12.0;
 
     let field = Rect::from_min_max(
-        egui::pos2((mark.max.x + 220.0).max(rect.min.x + 300.0), rect.center().y - 15.0),
+        egui::pos2(
+            (mark.max.x + 220.0).max(rect.min.x + 300.0),
+            rect.center().y - 15.0,
+        ),
         egui::pos2(x, rect.center().y + 15.0),
     );
-    ui.painter()
-        .rect(field, palette.round(8), palette.raised, palette.hairline(), palette.inside());
-    ui.painter().text(
-        egui::pos2(field.min.x + 12.0, field.center().y),
-        Align2::LEFT_CENTER,
-        if state.path.is_empty() {
-            "Path to a video file"
-        } else {
-            &state.path
-        },
-        FontId::proportional(12.5),
-        if state.path.is_empty() {
-            palette.text_muted
-        } else {
-            palette.text
-        },
+    let path = edit_field(ui, field, &mut state.path, "Path to a video file", palette);
+    if path.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        actions.open = true;
+    }
+}
+
+/// A text field drawn to match the window: the box is painted here, the
+/// editing is egui's own, so typing, selection and paste all work.
+fn edit_field(
+    ui: &mut Ui,
+    rect: Rect,
+    text: &mut String,
+    hint: &str,
+    palette: &Palette,
+) -> Response {
+    ui.painter().rect(
+        rect,
+        palette.round(8),
+        palette.raised,
+        palette.hairline(),
+        palette.inside(),
     );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(11.0, 5.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    let response = child.add(
+        egui::TextEdit::singleline(text)
+            .frame(egui::Frame::NONE)
+            .desired_width(rect.width() - 22.0)
+            .font(FontId::proportional(12.5))
+            .text_color(palette.text),
+    );
+    // The placeholder is painted here rather than handed to egui, which would
+    // draw it in its own grey and not in this theme's.
+    if text.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.min.x + 11.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            hint,
+            FontId::proportional(12.5),
+            palette.text_muted,
+        );
+    }
+    response
 }
 
 fn stage_view(ui: &mut Ui, state: &ViewState, palette: &Palette, rect: Rect) {
-    ui.painter().rect_filled(rect, palette.round(12), palette.stage);
+    ui.painter()
+        .rect_filled(rect, palette.round(12), palette.stage);
     ui.painter().rect_stroke(
         rect,
         palette.round(12),
@@ -206,7 +244,7 @@ fn stage_view(ui: &mut Ui, state: &ViewState, palette: &Palette, rect: Rect) {
     );
 
     if let Some(texture) = &state.stage {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let target = Rect::from_center_size(rect.center(), size * scale);
         ui.painter().image(
@@ -238,14 +276,22 @@ fn stage_view(ui: &mut Ui, state: &ViewState, palette: &Palette, rect: Rect) {
         );
     } else if !state.has_picture {
         // Lift the empty stage off the window background so it reads as a surface.
-        let lift = mix(palette.stage, palette.line, if state.mode == Mode::Dark { 0.35 } else { 0.5 });
+        let lift = mix(
+            palette.stage,
+            palette.line,
+            if state.mode == Mode::Dark { 0.35 } else { 0.5 },
+        );
         ui.painter()
             .rect_filled(rect.shrink(1.0), palette.round(11), lift);
         let centre = rect.center();
         // A quiet placeholder: a frame outline and a play mark.
         let frame = Rect::from_center_size(centre - Vec2::new(0.0, 10.0), Vec2::new(76.0, 54.0));
-        ui.painter()
-            .rect_stroke(frame, palette.round(8), Stroke::new(1.5, palette.line), palette.inside());
+        ui.painter().rect_stroke(
+            frame,
+            palette.round(8),
+            Stroke::new(1.5, palette.line),
+            palette.inside(),
+        );
         play_mark(
             ui,
             frame.center(),
@@ -273,8 +319,15 @@ fn stage_view(ui: &mut Ui, state: &ViewState, palette: &Palette, rect: Rect) {
     }
 }
 
-fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: &Palette, rect: Rect) {
-    ui.painter().rect_filled(rect, palette.round(12), palette.surface);
+fn side_panel(
+    ui: &mut Ui,
+    state: &mut ViewState,
+    actions: &mut Actions,
+    palette: &Palette,
+    rect: Rect,
+) {
+    ui.painter()
+        .rect_filled(rect, palette.round(12), palette.surface);
     ui.painter().rect_stroke(
         rect,
         palette.round(12),
@@ -297,18 +350,25 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
         );
         let selected = state.tab == *tab;
         if selected {
-            ui.painter()
-                .rect_filled(tab_rect.shrink2(Vec2::new(6.0, 8.0)), palette.round(8), palette.raised);
+            ui.painter().rect_filled(
+                tab_rect.shrink2(Vec2::new(6.0, 8.0)),
+                palette.round(8),
+                palette.raised,
+            );
         }
         ui.painter().text(
             tab_rect.center(),
             Align2::CENTER_CENTER,
             *label,
             FontId::proportional(12.5),
-            if selected { palette.text_strong } else { palette.text_muted },
+            if selected {
+                palette.text_strong
+            } else {
+                palette.text_muted
+            },
         );
         if ui
-            .interact(tab_rect, ui.id().with(("tab", index)), Sense::click())
+            .interact(tab_rect, ui.scope_id().with(("tab", index)), Sense::click())
             .clicked()
         {
             state.tab = *tab;
@@ -334,23 +394,7 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
                 inner.min + Vec2::new(0.0, 22.0),
                 Vec2::new(inner.width(), 30.0),
             );
-            ui.painter()
-                .rect(field, palette.round(8), palette.raised, palette.hairline(), palette.inside());
-            ui.painter().text(
-                egui::pos2(field.min.x + 10.0, field.center().y),
-                Align2::LEFT_CENTER,
-                if state.subtitle_path.is_empty() {
-                    "file.srt"
-                } else {
-                    &state.subtitle_path
-                },
-                FontId::proportional(12.0),
-                if state.subtitle_path.is_empty() {
-                    palette.text_muted
-                } else {
-                    palette.text
-                },
-            );
+            edit_field(ui, field, &mut state.subtitle_path, "file.srt", palette);
             let button = Rect::from_min_size(
                 inner.min + Vec2::new(0.0, 62.0),
                 Vec2::new(inner.width(), 32.0),
@@ -382,7 +426,8 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
                     Vec2::new(inner.width(), 30.0),
                 );
                 if index == state.selected {
-                    ui.painter().rect_filled(row, palette.round(8), palette.accent_soft);
+                    ui.painter()
+                        .rect_filled(row, palette.round(8), palette.accent_soft);
                 }
                 ui.painter().text(
                     egui::pos2(row.min.x + 10.0, row.center().y),
@@ -396,7 +441,7 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
                     },
                 );
                 if ui
-                    .interact(row, ui.id().with(("row", index)), Sense::click())
+                    .interact(row, ui.scope_id().with(("row", index)), Sense::click())
                     .clicked()
                 {
                     state.selected = index;
@@ -415,10 +460,8 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
             let speeds = [0.5f32, 1.0, 1.25, 1.5, 2.0];
             let mut x = inner.min.x;
             for speed in speeds {
-                let chip = Rect::from_min_size(
-                    egui::pos2(x, inner.min.y + 22.0),
-                    Vec2::new(46.0, 28.0),
-                );
+                let chip =
+                    Rect::from_min_size(egui::pos2(x, inner.min.y + 22.0), Vec2::new(46.0, 28.0));
                 let selected = (state.speed - speed).abs() < 0.01;
                 if pill(ui, chip, &format!("{speed}x"), palette, selected) {
                     state.speed = speed;
@@ -449,20 +492,20 @@ fn side_panel(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette
 
 fn controls(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: &Palette) {
     let full = ui.max_rect();
-    let rect = Rect::from_min_max(
-        egui::pos2(full.min.x, full.max.y - CONTROLS),
-        full.max,
-    );
+    let rect = Rect::from_min_max(egui::pos2(full.min.x, full.max.y - CONTROLS), full.max);
     ui.painter().rect_filled(rect, 0.0, palette.surface);
-    ui.painter()
-        .hline(rect.x_range(), rect.min.y + 0.5, Stroke::new(1.0, palette.line));
+    ui.painter().hline(
+        rect.x_range(),
+        rect.min.y + 0.5,
+        Stroke::new(1.0, palette.line),
+    );
 
     // The play button: the one solid accent in the window.
     let play = Rect::from_center_size(
         egui::pos2(rect.min.x + 52.0, rect.center().y),
         Vec2::splat(46.0),
     );
-    let response = ui.interact(play, ui.id().with("play"), Sense::click());
+    let response = ui.interact(play, ui.scope_id().with("play"), Sense::click());
     let fill = if response.hovered() {
         lighten(palette.accent)
     } else {
@@ -515,7 +558,7 @@ fn controls(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: 
 
     let seek = ui.interact(
         bar.expand2(Vec2::new(0.0, 12.0)),
-        ui.id().with("seek"),
+        ui.scope_id().with("seek"),
         Sense::click_and_drag(),
     );
     if let Some(pointer) = seek.interact_pointer_pos() {
@@ -570,7 +613,7 @@ fn controls(ui: &mut Ui, state: &mut ViewState, actions: &mut Actions, palette: 
     );
     let volume = ui.interact(
         track.expand2(Vec2::new(0.0, 10.0)),
-        ui.id().with("volume"),
+        ui.scope_id().with("volume"),
         Sense::click_and_drag(),
     );
     if let Some(pointer) = volume.interact_pointer_pos() {
@@ -620,7 +663,9 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// A pill-shaped button. Returns true when clicked.
 fn pill(ui: &mut Ui, rect: Rect, label: &str, palette: &Palette, filled: bool) -> bool {
-    let id = ui.id().with(("pill", label, rect.min.x as i32, rect.min.y as i32));
+    let id = ui
+        .scope_id()
+        .with(("pill", label, rect.min.x as i32, rect.min.y as i32));
     let response = ui.interact(rect, id, Sense::click());
     let hovered = response.hovered();
     let (fill, text) = if filled {
@@ -653,7 +698,9 @@ fn pill(ui: &mut Ui, rect: Rect, label: &str, palette: &Palette, filled: bool) -
 }
 
 fn icon_button(ui: &mut Ui, rect: Rect, palette: &Palette) -> bool {
-    let id = ui.id().with(("icon", rect.min.x as i32, rect.min.y as i32));
+    let id = ui
+        .scope_id()
+        .with(("icon", rect.min.x as i32, rect.min.y as i32));
     let response = ui.interact(rect, id, Sense::click());
     if response.hovered() {
         ui.painter()
@@ -733,18 +780,14 @@ fn fullscreen_mark(ui: &Ui, centre: egui::Pos2, colour: Color32) {
 fn lighten(colour: Color32) -> Color32 {
     Color32::from_rgb(
         colour.r().saturating_add(24),
-        colour.g() .saturating_add(24),
+        colour.g().saturating_add(24),
         colour.b().saturating_add(24),
     )
 }
 
 fn clock(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
-    format!(
-        "{:02}:{:02}",
-        total / 60,
-        total % 60
-    )
+    format!("{:02}:{:02}", total / 60, total % 60)
 }
 
 /// A label in the app's own type, for callers that want one.

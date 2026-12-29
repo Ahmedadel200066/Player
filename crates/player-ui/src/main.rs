@@ -1,36 +1,34 @@
-//! A plain window, so the engine can be tested by hand.
+//! The window.
 //!
-//! This is deliberately unstyled: stock egui widgets, two themes, nothing
-//! designed. It exists because the engine works and someone has to be able to
-//! press play before the real interface is drawn. When the design arrives, this
-//! file is replaced.
+//! The look is [`player_ui::view`]; this file is the part that owns a file: it
+//! opens it, decodes the picture, plays the sound, keeps the clock, and turns
+//! what the view asks for into engine calls. Nothing here decides what the
+//! window looks like, and nothing in the view knows how a frame is decoded.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use player_audio_symphonia::SymphoniaEngine;
 use player_captions::{parse_srt, CueTrack};
-use player_core::{Settings, Theme};
+use player_core::{paths, Settings, Theme};
 use player_ffmpeg::FfprobeBackend;
 use player_media::{AudioEngine, AudioOutput, Backend, MediaError, NullOutput, OutputFormat};
 use player_overlay::CaptionLayer;
 use player_playback::{AudioPath, SyncPlayer, Tick};
+use player_ui::theme::Mode;
+use player_ui::view::{self, draw, Actions, ViewState};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1100.0, 720.0])
-            .with_min_inner_size([640.0, 420.0])
-            .with_title("Player (test build)"),
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([880.0, 560.0])
+            .with_title("Player"),
         ..Default::default()
     };
-    eframe::run_native(
-        "Player (test build)",
-        options,
-        Box::new(|_cc| Ok(Box::new(App::default()))),
-    )
+    eframe::run_native("Player", options, Box::new(|_cc| Ok(Box::new(App::new()))))
 }
 
 /// One decoded picture, ready to be uploaded as a texture.
@@ -47,6 +45,7 @@ struct Session {
     captions: CaptionLayer,
     started: Instant,
     finished: bool,
+    path: PathBuf,
 }
 
 /// What one step of the engine produced, worked out before touching the app.
@@ -59,74 +58,84 @@ enum Step {
 
 struct App {
     settings: Settings,
+    view: ViewState,
     session: Option<Session>,
     picture: Option<Picture>,
     texture: Option<egui::TextureHandle>,
     caption_texture: Option<egui::TextureHandle>,
     caption_key: Option<(usize, usize, usize)>,
-    path: String,
-    subtitle_path: String,
-    status: String,
-    position: f64,
-    duration: f64,
-    paused: bool,
     seek_to: Option<f64>,
     engine_missing: bool,
+    /// Where the settings file lives, so a theme choice outlives the window.
+    settings_file: Option<PathBuf>,
 }
 
-impl Default for App {
-    fn default() -> Self {
+impl App {
+    fn new() -> Self {
+        let settings_file = paths::for_app("player").settings_file();
+        let settings = Settings::load(&settings_file).unwrap_or_default();
+        let mode = match settings.theme {
+            Theme::Light => Mode::Light,
+            Theme::Dark => Mode::Dark,
+            Theme::System => Mode::Dark,
+        };
+
+        let mut view = ViewState {
+            mode,
+            ..ViewState::default()
+        };
+        view.status = if FfmpegVideoEngine::discover().is_none() {
+            "ffmpeg was not found next to the program".to_owned()
+        } else {
+            "Drop a file here, or type a path and press Open".to_owned()
+        };
+
         Self {
-            settings: Settings::default(),
+            settings,
+            view,
             session: None,
             picture: None,
             texture: None,
             caption_texture: None,
             caption_key: None,
-            path: String::new(),
-            subtitle_path: String::new(),
-            status: "Choose a file and press Open. This is a temporary test window.".to_owned(),
-            position: 0.0,
-            duration: 0.0,
-            paused: false,
             seek_to: None,
             engine_missing: FfmpegVideoEngine::discover().is_none(),
+            settings_file: Some(settings_file),
         }
     }
-}
 
-impl App {
     fn open(&mut self) {
-        let path = self.path.trim().to_owned();
+        let path = self.view.path.trim().to_owned();
         if path.is_empty() {
-            self.status = "Type the path to a file first.".to_owned();
+            self.view.status = "Type the path to a file first.".to_owned();
             return;
         }
-        match self.start(&path, Duration::ZERO) {
+        match self.start(Path::new(&path), Duration::ZERO) {
             Ok(()) => {
-                self.status = format!("Playing {path}");
-                self.position = 0.0;
-                self.paused = false;
+                self.view.position = 0.0;
+                self.view.paused = false;
                 self.seek_to = None;
             }
-            Err(error) => self.status = error,
+            Err(error) => self.view.status = error,
         }
     }
 
     /// Open `path` at `from`, which is also how a seek is done.
-    fn start(&mut self, path: &str, from: Duration) -> Result<(), String> {
-        if !Path::new(path).exists() {
-            return Err(format!("No such file: {path}"));
+    fn start(&mut self, path: &Path, from: Duration) -> Result<(), String> {
+        let shown = path.display().to_string();
+        if !path.exists() {
+            return Err(format!("No such file: {shown}"));
         }
-        let engine = FfmpegVideoEngine::discover()
-            .ok_or_else(|| "ffmpeg was not found. Put ffmpeg.exe next to this program.".to_owned())?;
+        let engine = FfmpegVideoEngine::discover().ok_or_else(|| {
+            "ffmpeg was not found. Put ffmpeg.exe next to this program.".to_owned()
+        })?;
         let probe = FfprobeBackend::discover().ok_or_else(|| {
             "ffprobe was not found. Put ffprobe.exe next to this program.".to_owned()
         })?;
-        let info = probe.probe(path).map_err(|error| error.to_string())?;
+        let info = probe.probe(&shown).map_err(|error| error.to_string())?;
 
         let video = engine
-            .open(path, from)
+            .open(&shown, from)
             .map_err(|error| error.to_string())?;
 
         let mut note = String::new();
@@ -137,7 +146,7 @@ impl App {
                     channels: audio_info.channels.max(1),
                 };
                 match open_output(format) {
-                    Ok(output) => match SymphoniaEngine.open(path) {
+                    Ok(output) => match SymphoniaEngine.open(&shown) {
                         Ok(source) => Some(AudioPath { source, output }),
                         Err(error) => {
                             note = format!("picture without sound: {error}");
@@ -156,32 +165,70 @@ impl App {
             }
         };
 
-        let subtitle = if self.subtitle_path.trim().is_empty() {
+        let subtitle = if self.view.subtitle_path.trim().is_empty() {
             CueTrack::default()
         } else {
-            let text = std::fs::read_to_string(self.subtitle_path.trim())
+            let text = std::fs::read_to_string(self.view.subtitle_path.trim())
                 .map_err(|error| format!("cannot read the subtitles: {error}"))?;
             parse_srt(&text).map_err(|error| format!("subtitles: {error}"))?
         };
 
         if let Some(duration) = info.duration {
-            self.duration = duration.as_secs_f64();
+            self.view.duration = duration.as_secs_f64();
         }
         if !note.is_empty() {
-            self.status = note;
+            self.view.status = note;
+        } else {
+            self.view.status = "Ready".to_owned();
         }
 
+        let mut sync = SyncPlayer::new(video, audio);
+        sync.set_volume(self.view.volume);
         self.session = Some(Session {
-            sync: SyncPlayer::new(video, audio),
+            sync,
             subtitle,
             captions: CaptionLayer::default(),
             started: Instant::now() - from,
             finished: false,
+            path: path.to_path_buf(),
         });
         self.picture = None;
+        self.texture = None;
         self.caption_key = None;
-        self.position = from.as_secs_f64();
+        self.view.position = from.as_secs_f64();
+        self.view.has_picture = false;
+        self.view.title = file_name(path);
+        self.view.subtitle = info_line(&info);
+        self.view.path = shown;
+        self.fill_playlist(path);
         Ok(())
+    }
+
+    /// The other videos in the same folder, so the playlist is the folder.
+    fn fill_playlist(&mut self, path: &Path) {
+        let mut names = Vec::new();
+        let mut selected = 0;
+        if let Some(folder) = path.parent() {
+            if let Ok(entries) = std::fs::read_dir(folder) {
+                let mut found: Vec<PathBuf> = entries
+                    .filter_map(|entry| entry.ok())
+                    .map(|entry| entry.path())
+                    .filter(|candidate| is_video(candidate))
+                    .collect();
+                found.sort();
+                for (index, candidate) in found.iter().enumerate() {
+                    if candidate == path {
+                        selected = index;
+                    }
+                    names.push(file_name(candidate));
+                }
+            }
+        }
+        if names.is_empty() {
+            names.push(file_name(path));
+        }
+        self.view.playlist = names;
+        self.view.selected = selected;
     }
 
     /// One step of the engine, taken before the app is touched.
@@ -189,7 +236,7 @@ impl App {
         let Some(session) = self.session.as_mut() else {
             return Step::Wait(Duration::from_millis(50));
         };
-        if session.finished || self.paused {
+        if session.finished || self.view.paused {
             return Step::Wait(Duration::from_millis(50));
         }
         match session.sync.tick(session.started.elapsed()) {
@@ -212,7 +259,7 @@ impl App {
         loop {
             match self.step() {
                 Step::Frame(picture, position) => {
-                    self.position = position;
+                    self.view.position = position;
                     self.picture = Some(picture);
                     if Instant::now() >= budget {
                         ctx.request_repaint();
@@ -227,7 +274,7 @@ impl App {
                     if let Some(session) = self.session.as_mut() {
                         session.finished = true;
                     }
-                    self.status = "End of file.".to_owned();
+                    self.view.status = "End of file.".to_owned();
                     ctx.request_repaint();
                     return;
                 }
@@ -235,7 +282,7 @@ impl App {
                     if let Some(session) = self.session.as_mut() {
                         session.finished = true;
                     }
-                    self.status = format!("stopped: {message}");
+                    self.view.status = format!("stopped: {message}");
                     return;
                 }
             }
@@ -246,39 +293,115 @@ impl App {
         let Some(target) = self.seek_to.take() else {
             return;
         };
-        let path = self.path.trim().to_owned();
-        let was_paused = self.paused;
+        let Some(path) = self.session.as_ref().map(|session| session.path.clone()) else {
+            return;
+        };
+        let was_paused = self.view.paused;
         match self.start(&path, Duration::from_secs_f64(target)) {
             Ok(()) => {
-                self.paused = was_paused;
-                self.status = format!("seeked to {}", clock(target));
+                self.view.paused = was_paused;
+                if was_paused {
+                    if let Some(session) = self.session.as_mut() {
+                        let _ = session.sync.pause();
+                    }
+                }
+                self.view.status = format!("{}", clock(target));
             }
-            Err(error) => self.status = error,
+            Err(error) => self.view.status = error,
         }
     }
 
-    fn video_area(&mut self, ui: &mut egui::Ui) {
-        let available = ui.available_size();
-        let (rect, _) = ui.allocate_exact_size(available, egui::Sense::hover());
-        ui.painter()
-            .rect_filled(rect, 0.0, ui.visuals().extreme_bg_color);
-
-        let Some(picture) = &self.picture else {
-            let message = if self.engine_missing {
-                "ffmpeg was not found next to the program"
-            } else {
-                "no picture yet"
+    /// Turn what the view asked for into engine calls.
+    fn handle(&mut self, actions: Actions, ctx: &egui::Context) {
+        if actions.toggle_theme {
+            self.settings.theme = match self.view.mode {
+                Mode::Dark => Theme::Dark,
+                Mode::Light => Theme::Light,
             };
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                message,
-                egui::FontId::proportional(16.0),
-                ui.visuals().weak_text_color(),
-            );
+            if let Some(file) = &self.settings_file {
+                let _ = self.settings.save(file);
+            }
+        }
+        if actions.open {
+            self.open();
+        }
+        if actions.toggle_play {
+            let paused = self.view.paused;
+            if let Some(session) = self.session.as_mut() {
+                if paused {
+                    session.started =
+                        Instant::now() - Duration::from_secs_f64(self.view.position.max(0.0));
+                    let _ = session.sync.pause();
+                } else {
+                    let _ = session.sync.resume();
+                }
+            }
+        }
+        if actions.restart {
+            self.seek_to = Some(0.0);
+        }
+        if let Some(target) = actions.seek {
+            self.seek_to = Some(target);
+        }
+        if let Some(level) = actions.volume {
+            if let Some(session) = self.session.as_mut() {
+                session.sync.set_volume(level);
+            }
+        }
+        if actions.load_subtitles {
+            self.load_subtitles();
+        }
+        if let Some(index) = actions.pick_file {
+            if let Some(name) = self.view.playlist.get(index) {
+                if let Some(session) = self.session.as_ref() {
+                    if let Some(folder) = session.path.parent() {
+                        let target = folder.join(name);
+                        let from_zero = Duration::ZERO;
+                        if let Err(error) = self.start(&target, from_zero) {
+                            self.view.status = error;
+                        }
+                    }
+                }
+            }
+        }
+        // The speed chips have nowhere to go yet: the engine plays at 1x.
+        if (self.view.speed - 1.0).abs() > 0.01 {
+            self.view.speed = 1.0;
+            self.view.status = "Speed control is not wired to the engine yet.".to_owned();
+        }
+        let _ = ctx;
+    }
+
+    fn load_subtitles(&mut self) {
+        let path = self.view.subtitle_path.trim().to_owned();
+        if path.is_empty() {
+            self.view.status = "Type the path to a subtitle file first.".to_owned();
+            return;
+        }
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                self.view.status = format!("cannot read {path}: {error}");
+                return;
+            }
+        };
+        match parse_srt(&text) {
+            Ok(track) => {
+                if let Some(session) = self.session.as_mut() {
+                    session.subtitle = track;
+                }
+                self.caption_key = None;
+                self.view.status = format!("subtitles: {path}");
+            }
+            Err(error) => self.view.status = format!("{path}: {error}"),
+        }
+    }
+
+    /// The decoded frame, as a texture the view can put on the stage.
+    fn upload_picture(&mut self, ctx: &egui::Context) {
+        let Some(picture) = &self.picture else {
             return;
         };
-
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [picture.width as usize, picture.height as usize],
             &picture.rgba,
@@ -286,39 +409,32 @@ impl App {
         match &mut self.texture {
             Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
             None => {
-                self.texture = Some(ui.ctx().load_texture(
-                    "frame",
-                    image,
-                    egui::TextureOptions::LINEAR,
-                ));
+                self.texture = Some(ctx.load_texture("frame", image, egui::TextureOptions::LINEAR));
             }
         }
-
-        let size = egui::vec2(picture.width as f32, picture.height as f32);
-        let scale = (rect.width() / size.x).min(rect.height() / size.y);
-        let target = egui::Rect::from_center_size(rect.center(), size * scale);
-        if let Some(texture) = &self.texture {
-            ui.painter().image(
-                texture.id(),
-                target,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                egui::Color32::WHITE,
-            );
-        }
-        self.draw_caption(ui, target);
     }
 
     /// Put the current subtitle on the picture.
-    fn draw_caption(&mut self, ui: &mut egui::Ui, video: egui::Rect) {
-        let position = self.position;
+    ///
+    /// The caption is laid out in picture pixels by `player-overlay`, then
+    /// scaled into the rectangle the picture actually got on screen.
+    fn paint_caption(&mut self, ui: &egui::Ui, stage: egui::Rect) {
+        let Some(picture) = &self.picture else {
+            return;
+        };
+        let picture_size = egui::vec2(picture.width as f32, picture.height as f32);
+        let scale = (stage.width() / picture_size.x).min(stage.height() / picture_size.y);
+        let target = egui::Rect::from_center_size(stage.center(), picture_size * scale);
+
+        let position = self.view.position;
         let Some(session) = self.session.as_mut() else {
             return;
         };
         if session.subtitle.is_empty() {
             return;
         }
-        let width = video.width().round().max(2.0) as u32;
-        let height = video.height().round().max(2.0) as u32;
+        let width = picture.width.max(2);
+        let height = picture.height.max(2);
         let overlay = session.captions.at(
             &session.subtitle,
             Duration::from_secs_f64(position),
@@ -337,7 +453,10 @@ impl App {
         );
         if self.caption_key != Some(key) {
             let image = egui::ColorImage::from_rgba_premultiplied(
-                [overlay.bitmap.width as usize, overlay.bitmap.height as usize],
+                [
+                    overlay.bitmap.width as usize,
+                    overlay.bitmap.height as usize,
+                ],
                 &overlay.bitmap.rgba,
             );
             match &mut self.caption_texture {
@@ -353,100 +472,21 @@ impl App {
             self.caption_key = Some(key);
         }
 
-        let scale = video.width() / width as f32;
-        let size = egui::vec2(
+        let drawn = egui::vec2(
             overlay.bitmap.width as f32 * scale,
             overlay.bitmap.height as f32 * scale,
         );
         let min = egui::pos2(
-            video.min.x + overlay.x as f32 * scale,
-            video.min.y + overlay.y as f32 * scale,
+            target.min.x + overlay.x as f32 * scale,
+            target.min.y + overlay.y as f32 * scale,
         );
         if let Some(texture) = &self.caption_texture {
             ui.painter().image(
                 texture.id(),
-                egui::Rect::from_min_size(min, size),
+                egui::Rect::from_min_size(min, drawn),
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-        }
-    }
-
-    fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("Open").clicked() {
-                self.open();
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.path)
-                    .hint_text("path to a video file")
-                    .desired_width(340.0),
-            );
-
-            if ui.button(if self.paused { "Play" } else { "Pause" }).clicked() {
-                self.paused = !self.paused;
-                if !self.paused {
-                    if let Some(session) = self.session.as_mut() {
-                        session.started =
-                            Instant::now() - Duration::from_secs_f64(self.position.max(0.0));
-                    }
-                }
-            }
-            if ui.button("Restart").clicked() {
-                self.seek_to = Some(0.0);
-            }
-
-            let mut dark = matches!(self.settings.theme, Theme::Dark);
-            if ui.checkbox(&mut dark, "dark mode").changed() {
-                self.settings.theme = if dark { Theme::Dark } else { Theme::Light };
-            }
-        });
-
-        ui.horizontal(|ui| {
-            let mut position = self.position;
-            let duration = self.duration.max(0.01);
-            if ui
-                .add(egui::Slider::new(&mut position, 0.0..=duration).show_value(false))
-                .changed()
-            {
-                self.seek_to = Some(position);
-            }
-            ui.label(format!(
-                "{} / {}",
-                clock(self.position),
-                clock(self.duration)
-            ));
-
-            ui.separator();
-            ui.add(
-                egui::TextEdit::singleline(&mut self.subtitle_path)
-                    .hint_text("subtitles .srt (optional)")
-                    .desired_width(240.0),
-            );
-            if ui.button("Load subtitles").clicked() {
-                self.load_subtitles();
-            }
-        });
-    }
-
-    fn load_subtitles(&mut self) {
-        let path = self.subtitle_path.trim().to_owned();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) => {
-                self.status = format!("cannot read {path}: {error}");
-                return;
-            }
-        };
-        match parse_srt(&text) {
-            Ok(track) => {
-                if let Some(session) = self.session.as_mut() {
-                    session.subtitle = track;
-                }
-                self.caption_key = None;
-                self.status = format!("subtitles: {path}");
-            }
-            Err(error) => self.status = format!("{path}: {error}"),
         }
     }
 }
@@ -454,35 +494,45 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        ctx.set_visuals(match self.settings.theme {
-            Theme::Light => egui::Visuals::light(),
-            _ => egui::Visuals::dark(),
+        ctx.set_visuals(match self.view.mode {
+            Mode::Light => egui::Visuals::light(),
+            Mode::Dark => egui::Visuals::dark(),
         });
 
         self.advance(&ctx);
         self.apply_seek();
 
-        egui::Panel::top("controls").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new("TEST BUILD: plain temporary window, not the final design")
-                    .strong(),
-            );
-            self.controls(ui);
-            ui.add_space(4.0);
+        // A file dragged onto the window opens.
+        let dropped = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_path_buf())
+                .next()
         });
+        if let Some(path) = dropped {
+            self.view.path = path.display().to_string();
+            self.open();
+        }
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(self.status.clone());
-            });
-        });
+        self.upload_picture(&ctx);
+        self.view.has_picture = self.picture.is_some();
+        self.view.stage = self.texture.clone();
+        if self.engine_missing && self.session.is_none() {
+            self.view.status = "ffmpeg was not found next to the program".to_owned();
+        }
 
+        let mut actions = Actions::default();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                self.video_area(ui);
+                draw(ui, &mut self.view, &mut actions);
+                let stage = view::stage_rect(ui);
+                self.paint_caption(ui, stage);
             });
+
+        self.handle(actions, &ctx);
     }
 }
 
@@ -495,6 +545,41 @@ fn open_output(format: OutputFormat) -> Result<Box<dyn player_media::OutputStrea
     #[cfg(not(windows))]
     {
         AudioOutput::open(&NullOutput, format)
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+fn is_video(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .map(|extension| extension.to_string_lossy().to_lowercase())
+            .as_deref(),
+        Some("mkv" | "mp4" | "mov" | "avi" | "webm" | "m4v" | "ts" | "m2ts")
+    )
+}
+
+/// The line under the file name: what the file is.
+fn info_line(info: &player_media::MediaInfo) -> String {
+    let mut parts = Vec::new();
+    if let Some(video) = &info.video {
+        parts.push(format!("{}x{}", video.width, video.height));
+        if video.fps > 0.0 {
+            parts.push(format!("{:.3} fps", video.fps));
+        }
+        parts.push(video.codec.clone());
+    }
+    if let Some(audio) = &info.audio {
+        parts.push(format!("{} ch · {} Hz", audio.channels, audio.sample_rate));
+    }
+    if parts.is_empty() {
+        "unknown".to_owned()
+    } else {
+        parts.join(" · ")
     }
 }
 
