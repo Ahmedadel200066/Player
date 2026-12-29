@@ -125,7 +125,7 @@ fn build<T>(
     shared: Arc<Mutex<Shared>>,
 ) -> Result<cpal::Stream, MediaError>
 where
-    T: Sample + FromSample<f32> + Send + 'static,
+    T: Sample + FromSample<f32> + cpal::SizedSample + Send + 'static,
 {
     let error_shared = shared.clone();
     device
