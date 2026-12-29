@@ -22,5 +22,8 @@ player-overlay = { path = "../player-overlay" }
 player-text = { path = "../player-text" }
 player-captions = { path = "../player-captions" }
 
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [target.'cfg(windows)'.dependencies]
 player-audio-cpal = { path = "../player-audio-cpal" }
