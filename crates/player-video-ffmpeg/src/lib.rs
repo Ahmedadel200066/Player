@@ -61,9 +61,14 @@ impl FfmpegVideoEngine {
         self
     }
 
-    /// The engine for the ffmpeg on `PATH` or at [`FFMPEG_ENV`], if it runs.
+    /// The engine for the ffmpeg next to the program, on `PATH`, or at
+    /// [`FFMPEG_ENV`], whichever runs first.
     pub fn discover() -> Option<Self> {
-        let binary = std::env::var(FFMPEG_ENV).unwrap_or_else(|_| DEFAULT_FFMPEG.to_owned());
+        let binary = std::env::var(FFMPEG_ENV)
+            .ok()
+            .or_else(|| beside_the_program("ffmpeg.exe"))
+            .or_else(|| beside_the_program("ffmpeg"))
+            .unwrap_or_else(|| DEFAULT_FFMPEG.to_owned());
         let engine = Self::new(binary);
         if engine.is_available() {
             Some(engine)
@@ -244,6 +249,18 @@ impl VideoSession for FfmpegVideoSession {
 impl Drop for FfmpegVideoSession {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// A tool shipped next to the program, if it is there.
+fn beside_the_program(name: &str) -> Option<String> {
+    let program = std::env::current_exe().ok()?;
+    let folder = program.parent()?;
+    let candidate = folder.join(name);
+    if candidate.is_file() {
+        Some(candidate.to_string_lossy().to_string())
+    } else {
+        None
     }
 }
 

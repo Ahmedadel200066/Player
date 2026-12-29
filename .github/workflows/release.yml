@@ -1,0 +1,88 @@
+name: test-build
+
+# Builds the plain window and puts a Windows zip in Releases, so the engine can
+# be tried by hand before the real design exists.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "test-build-*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the window
+        run: cargo build --release --manifest-path crates/player-ui/Cargo.toml --target-dir target/ui
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/ui/release/player.exe dist/Player.exe
+          @'
+          Player - TEST BUILD
+          ==================
+
+          This is a plain, temporary window. It is not the design; it exists so the
+          engine can be tried: open a file, play it, seek, load subtitles, switch
+          between dark and light.
+
+          Before you run it
+          -----------------
+          The player needs ffmpeg and ffprobe. Put ffmpeg.exe and ffprobe.exe in
+          this same folder (or have them on PATH). Without them it opens the window
+          but cannot show a picture, and it says so.
+
+          What works
+          ----------
+          - opens mp4, mkv, webm, avi, mov and anything else ffmpeg can decode
+          - plays picture and sound together, with sound following the device clock
+          - pause, restart, seek on the bar
+          - dark mode / light mode
+          - loads an .srt file and draws it on the picture, Arabic included
+            (right to left, shaped, two lines, boxed)
+
+          What does not work yet
+          ----------------------
+          - the design: this window is deliberately plain and will be replaced
+          - live captions from the sound track: the model is chosen and measured,
+            the wiring is not built yet
+          - the playlist: one file at a time for now
+          - Android: no build yet
+
+          If something goes wrong, the file logs/player.log next to the program
+          records it.
+          '@ | Set-Content -Encoding UTF8 dist/READ-ME-FIRST.txt
+          Compress-Archive -Path dist/* -DestinationPath Player-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Player-windows-x64
+          path: Player-windows-x64.zip
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-build
+          name: Test build - plain temporary window
+          prerelease: true
+          files: Player-windows-x64.zip
+          body: |
+            A runnable build so the engine can be tried by hand. The window is
+            deliberately plain and temporary: it exists until the design arrives.
+
+            Put `ffmpeg.exe` and `ffprobe.exe` next to `Player.exe`.
+
+            Working: opening a file, picture and sound together, pause, restart,
+            seek, dark and light mode, .srt subtitles drawn on the picture with
+            Arabic laid out correctly.
+
+            Not working yet: the real design, live captions from the sound track,
+            the playlist, and Android.

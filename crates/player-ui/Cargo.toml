@@ -1,0 +1,26 @@
+[package]
+name = "player-ui"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "A plain, temporary window so the engine can be tested. Replaced when the design arrives."
+
+[[bin]]
+name = "player"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+egui = "0.38"
+player-core = { path = "../player-core" }
+player-media = { path = "../player-media" }
+player-ffmpeg = { path = "../player-ffmpeg" }
+player-video-ffmpeg = { path = "../player-video-ffmpeg" }
+player-audio-symphonia = { path = "../player-audio-symphonia" }
+player-playback = { path = "../player-playback" }
+player-overlay = { path = "../player-overlay" }
+player-text = { path = "../player-text" }
+player-captions = { path = "../player-captions" }
+
+[target.'cfg(windows)'.dependencies]
+player-audio-cpal = { path = "../player-audio-cpal" }

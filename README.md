@@ -32,7 +32,8 @@ The usual players each get one thing right and the rest wrong: `mpv` is fast but
 | Problems as data (stable codes + plain sentence) | working, ready for translation |
 | Timeline thumbnails (seek-bar previews) | working: 30 previews of a 1080p clip in 0.42 s, then 0.00 s from cache |
 | Audio output device | written (cpal); built and checked by its own CI job on Windows and Linux |
-| Desktop window (egui) | wiring only; the visual design waits for the owner's reference |
+| Desktop window (egui) | a plain temporary window that plays, seeks and draws subtitles; the real design waits for the owner's reference |
+| Windows test build | built by the `test-build` workflow into Releases; needs ffmpeg.exe and ffprobe.exe beside it |
 | Live captions and translation | not started |
 | Android | not started |
 

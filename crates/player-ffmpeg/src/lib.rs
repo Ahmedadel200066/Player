@@ -39,10 +39,26 @@ impl FfprobeBackend {
     /// A backend for the ffprobe on `PATH`, or the one named by
     /// [`FFPROBE_ENV`]. `None` when neither answers.
     pub fn discover() -> Option<Self> {
-        let binary = std::env::var(FFPROBE_ENV).unwrap_or_else(|_| DEFAULT_FFPROBE.to_owned());
+        let binary = std::env::var(FFPROBE_ENV)
+            .ok()
+            .or_else(|| Self::beside_the_program("ffprobe.exe"))
+            .or_else(|| Self::beside_the_program("ffprobe"))
+            .unwrap_or_else(|| DEFAULT_FFPROBE.to_owned());
         let backend = Self::new(binary);
         if backend.is_available() {
             Some(backend)
+        } else {
+            None
+        }
+    }
+
+    /// A tool shipped next to the program, if it is there.
+    fn beside_the_program(name: &str) -> Option<String> {
+        let program = std::env::current_exe().ok()?;
+        let folder = program.parent()?;
+        let candidate = folder.join(name);
+        if candidate.is_file() {
+            Some(candidate.to_string_lossy().to_string())
         } else {
             None
         }
