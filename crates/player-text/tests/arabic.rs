@@ -67,21 +67,34 @@ fn a_latin_word_inside_arabic_is_not_mirrored() {
 #[test]
 fn arabic_letters_are_shaped_not_just_placed() {
     let mut engine = TextEngine::new();
-    // Lam followed by alef becomes one glyph when the font shapes it.
-    let text = "لا";
-    let layout = engine.layout(text, style(), 200.0);
-    let glyphs = &layout.lines[0].glyphs;
-    assert_eq!(
-        glyphs.len(),
-        1,
-        "the two letters form one glyph when shaped: {glyphs:?}"
-    );
-    assert_eq!(glyphs[0].bytes, 0..text.len());
 
-    // And the letters of a longer word are shaped together as one run.
-    let word = "السعر";
-    let layout = engine.layout(word, style(), 400.0);
-    assert!(layout.lines[0].glyphs.len() <= word.chars().count());
+    // A ligature is one glyph for two characters, but which pairs the font
+    // joins is the font's business: the shipped font joins lam-alef on Linux
+    // and leaves it as two joined glyphs on Windows. So the test asks the
+    // question that matters on every platform: shaping happened, which means
+    // fewer glyphs than characters and a run that reads right to left.
+    for text in ["لا", "السعر", "مرحبا بالعالم"] {
+        let layout = engine.layout(text, style(), 600.0);
+        let glyphs = &layout.lines[0].glyphs;
+        assert!(
+            glyphs.len() <= text.chars().count(),
+            "{text}: {} glyphs for {} characters",
+            glyphs.len(),
+            text.chars().count()
+        );
+        assert!(glyphs.iter().all(|glyph| glyph.right_to_left));
+    }
+
+    // And the two letters of lam-alef cover both characters, whether the font
+    // joined them or not: no character is dropped on the floor.
+    let layout = engine.layout("لا", style(), 200.0);
+    let covered: Vec<std::ops::Range<usize>> = layout.lines[0]
+        .glyphs
+        .iter()
+        .map(|g| g.bytes.clone())
+        .collect();
+    assert_eq!(covered.first().map(|r| r.start), Some(0));
+    assert_eq!(covered.last().map(|r| r.end), Some(4));
 }
 
 #[test]

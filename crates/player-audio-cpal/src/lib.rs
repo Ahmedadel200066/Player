@@ -73,13 +73,13 @@ pub struct CpalStream {
 impl CpalStream {
     fn open(format: OutputFormat) -> Result<Self, MediaError> {
         let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| MediaError::Unreadable("this machine has no audio output device".to_owned()))?;
+        let device = host.default_output_device().ok_or_else(|| {
+            MediaError::Unreadable("this machine has no audio output device".to_owned())
+        })?;
 
-        let supported = device
-            .default_output_config()
-            .map_err(|error| MediaError::Unreadable(format!("cannot query the output device: {error}")))?;
+        let supported = device.default_output_config().map_err(|error| {
+            MediaError::Unreadable(format!("cannot query the output device: {error}"))
+        })?;
 
         let config = StreamConfig {
             channels: format.channels,
@@ -89,7 +89,8 @@ impl CpalStream {
 
         let shared = Arc::new(Mutex::new(Shared {
             queue: VecDeque::with_capacity(
-                (f64::from(format.sample_rate) * f64::from(format.channels) * QUEUE_SECONDS) as usize,
+                (f64::from(format.sample_rate) * f64::from(format.channels) * QUEUE_SECONDS)
+                    as usize,
             ),
             volume: 1.0,
             played_frames: 0,
@@ -169,18 +170,21 @@ impl OutputStream for CpalStream {
 
     fn play(&mut self, chunk: &PcmChunk) -> Result<(), MediaError> {
         if chunk.channels == 0 {
-            return Err(MediaError::Unreadable("the chunk has no channels".to_owned()));
+            return Err(MediaError::Unreadable(
+                "the chunk has no channels".to_owned(),
+            ));
         }
 
         // Bounded queue: wait for the device to catch up instead of growing.
         loop {
             let queued = {
-                let state = self
-                    .shared
-                    .lock()
-                    .map_err(|_| MediaError::Unreadable("the audio state is poisoned".to_owned()))?;
+                let state = self.shared.lock().map_err(|_| {
+                    MediaError::Unreadable("the audio state is poisoned".to_owned())
+                })?;
                 if let Some(error) = &state.error {
-                    return Err(MediaError::Unreadable(format!("the audio device failed: {error}")));
+                    return Err(MediaError::Unreadable(format!(
+                        "the audio device failed: {error}"
+                    )));
                 }
                 state.queued_seconds()
             };
