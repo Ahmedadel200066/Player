@@ -65,9 +65,20 @@ impl Shared {
 }
 
 /// One open device stream.
+///
+/// The cpal stream is held rather than used: dropping it is what stops the
+/// device, so it lives exactly as long as this struct does.
 pub struct CpalStream {
     stream: cpal::Stream,
     shared: Arc<Mutex<Shared>>,
+}
+
+impl Drop for CpalStream {
+    fn drop(&mut self) {
+        // Stop the device now instead of waiting for the callback to notice
+        // that nothing is feeding it.
+        let _ = self.stream.pause();
+    }
 }
 
 impl CpalStream {

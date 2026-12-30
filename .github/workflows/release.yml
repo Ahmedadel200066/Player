@@ -1,7 +1,7 @@
 name: test-build
 
-# Builds the plain window and puts a Windows zip in Releases, so the engine can
-# be tried by hand before the real design exists.
+# Builds the window and puts a Windows zip in Releases, so the player can be
+# tried by hand before anything is called a release.
 on:
   workflow_dispatch:
   push:
@@ -19,8 +19,31 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/player-ui
+
       - name: Build the window
         run: cargo build --release --manifest-path crates/player-ui/Cargo.toml --target-dir target/ui
+
+      # The player needs ffmpeg to decode anything, so the zip carries one. This
+      # is the LGPL build: no GPL-only parts, and its licence ships with it.
+      - name: Fetch ffmpeg (LGPL)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl.zip"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $ffmpeg = Get-ChildItem -Recurse ffmpeg -Filter ffmpeg.exe | Select-Object -First 1
+          $ffprobe = Get-ChildItem -Recurse ffmpeg -Filter ffprobe.exe | Select-Object -First 1
+          Copy-Item $ffmpeg.FullName dist/ffmpeg.exe
+          Copy-Item $ffprobe.FullName dist/ffprobe.exe
+          $licence = Get-ChildItem -Recurse ffmpeg -Filter "LICENSE*" | Select-Object -First 1
+          if ($licence) { Copy-Item $licence.FullName dist/FFMPEG-LICENSE.txt }
+          "$($ffmpeg.Length) bytes ffmpeg" | Out-File -Append dist/SIZES.txt
 
       - name: Package
         shell: pwsh
@@ -31,35 +54,38 @@ jobs:
           Player - TEST BUILD
           ==================
 
-          This is a plain, temporary window. It is not the design; it exists so the
-          engine can be tried: open a file, play it, seek, load subtitles, switch
-          between dark and light.
+          "Player" is a working name; nothing here is a release. It is here so the
+          player can be tried on a real machine.
 
-          Before you run it
-          -----------------
-          The player needs ffmpeg and ffprobe. Put ffmpeg.exe and ffprobe.exe in
-          this same folder (or have them on PATH). Without them it opens the window
-          but cannot show a picture, and it says so.
+          To run it
+          ---------
+          Unzip the whole folder and run Player.exe. Keep ffmpeg.exe and
+          ffprobe.exe next to it (they are in this zip). Without them the window
+          opens but cannot show a picture, and it says so.
 
           What works
           ----------
-          - opens mp4, mkv, webm, avi, mov and anything else ffmpeg can decode
-          - plays picture and sound together, with sound following the device clock
-          - pause, restart, seek on the bar
-          - dark mode / light mode
-          - loads an .srt file and draws it on the picture, Arabic included
-            (right to left, shaped, two lines, boxed)
+          - the window: navy and blue, a real dark theme and a real light theme,
+            remembered between runs
+          - opening a file: type a path and press Enter, drop a file on the
+            window, or pick another video from the same folder in the playlist
+          - picture and sound together, with sound following the device clock
+          - pause, restart, seek on the bar, volume
+          - subtitles: load an .srt; Arabic is shaped, right to left, two lines,
+            boxed, and stays in place at any window size
+          - anything ffmpeg can decode: mp4, mkv, webm, avi, mov and the rest
 
           What does not work yet
           ----------------------
-          - the design: this window is deliberately plain and will be replaced
-          - live captions from the sound track: the model is chosen and measured,
-            the wiring is not built yet
-          - the playlist: one file at a time for now
+          - speed: the chips are there and the status line says it is not wired
+          - fullscreen: the button says the same
+          - live captions from the sound track, and translating them
           - Android: no build yet
 
-          If something goes wrong, the file logs/player.log next to the program
-          records it.
+          If something goes wrong, logs/player.log next to the program records it.
+
+          ffmpeg is the LGPL build from https://github.com/BtbN/FFmpeg-Builds ;
+          its licence is FFMPEG-LICENSE.txt in this folder.
           '@ | Set-Content -Encoding UTF8 dist/READ-ME-FIRST.txt
           Compress-Archive -Path dist/* -DestinationPath Player-windows-x64.zip
 
@@ -70,19 +96,21 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: test-build
-          name: Test build - plain temporary window
+          tag_name: test-build-ui
+          name: Test build - navy and blue, dark and light
           prerelease: true
           files: Player-windows-x64.zip
           body: |
-            A runnable build so the engine can be tried by hand. The window is
-            deliberately plain and temporary: it exists until the design arrives.
+            A runnable build to try on a real machine. Working name; not a release.
 
-            Put `ffmpeg.exe` and `ffprobe.exe` next to `Player.exe`.
+            Unzip the folder and run `Player.exe`. `ffmpeg.exe` and `ffprobe.exe`
+            are inside the zip; keep them next to the program.
 
-            Working: opening a file, picture and sound together, pause, restart,
-            seek, dark and light mode, .srt subtitles drawn on the picture with
-            Arabic laid out correctly.
+            Working: the designed window with a real dark theme and a real light
+            theme (remembered), opening a file by path, by dropping it on the
+            window, or from the folder's playlist; picture and sound together;
+            pause, restart, seek, volume; `.srt` subtitles with Arabic shaped and
+            laid out right to left on the picture.
 
-            Not working yet: the real design, live captions from the sound track,
-            the playlist, and Android.
+            Not working yet: speed, fullscreen, live captions from the sound
+            track and their translation, and Android.
