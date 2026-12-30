@@ -20,6 +20,23 @@ use player_ui::theme::Mode;
 use player_ui::view::{self, draw, Actions, ViewState};
 use player_video_ffmpeg::{FfmpegVideoEngine, VideoEngine};
 
+/// Android has no `main`: the system calls this instead, and hands over the
+/// activity the window lives in.
+#[cfg(target_os = "android")]
+#[no_mangle]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    let options = eframe::NativeOptions {
+        android_app: Some(app),
+        ..Default::default()
+    };
+    let _ = eframe::run_native(
+        "Player",
+        options,
+        Box::new(|_| Ok(Box::new(App::new()))),
+    );
+}
+
+#[cfg(not(target_os = "android"))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

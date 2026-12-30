@@ -27,3 +27,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 player-audio-cpal = { path = "../player-audio-cpal" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = "0.30"
+
+[package.metadata.android]
+package = "com.ahmedadel.player"
+apk_name = "player"
+build_targets = ["aarch64-linux-android"]
+min_sdk_version = 26
+target_sdk_version = 34
