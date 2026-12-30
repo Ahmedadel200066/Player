@@ -29,7 +29,9 @@ jobs:
           unzip -q tools.zip
           mv cmdline-tools latest
           export ANDROID_HOME="$HOME/android-sdk"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          # `yes` dies of a broken pipe once sdkmanager has its answers; that is
+          # the normal end of this step, not a failure.
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
