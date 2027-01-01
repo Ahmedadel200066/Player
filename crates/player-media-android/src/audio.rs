@@ -117,6 +117,7 @@ impl AndroidAudioSource {
             ffi::AMediaFormat_delete(format);
         }
     }
+}
 
 impl AudioSource for AndroidAudioSource {
     fn info(&self) -> &AudioInfo {
