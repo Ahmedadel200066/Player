@@ -118,23 +118,6 @@ impl AndroidAudioSource {
         }
     }
 
-    /// Turn one decoded buffer into samples and queue them.
-    fn absorb(&mut self, data: &[u8], time_us: i64) {
-        if self.float_output {
-            for chunk in data.chunks_exact(4) {
-                let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                self.ready.push_back(value);
-            }
-        } else {
-            for chunk in data.chunks_exact(2) {
-                let value = i16::from_le_bytes([chunk[0], chunk[1]]);
-                self.ready.push_back(f32::from(value) / 32_768.0);
-            }
-        }
-        self.position_us = time_us;
-    }
-}
-
 impl AudioSource for AndroidAudioSource {
     fn info(&self) -> &AudioInfo {
         &self.info
@@ -171,10 +154,29 @@ impl AudioSource for AndroidAudioSource {
                 } => {
                     let end_of_stream = flags & ffi::AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM != 0;
                     let config = flags & ffi::AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG != 0;
+                    // The decoder owns this buffer until it is released, so the
+                    // samples are copied out first and queued after.
+                    let float_output = self.float_output;
+                    let mut decoded: Vec<f32> = Vec::new();
                     if !config && !data.is_empty() {
-                        self.absorb(data, time_us);
+                        if float_output {
+                            for chunk in data.chunks_exact(4) {
+                                decoded.push(f32::from_le_bytes([
+                                    chunk[0], chunk[1], chunk[2], chunk[3],
+                                ]));
+                            }
+                        } else {
+                            for chunk in data.chunks_exact(2) {
+                                let value = i16::from_le_bytes([chunk[0], chunk[1]]);
+                                decoded.push(f32::from(value) / 32_768.0);
+                            }
+                        }
                     }
                     self.codec.release(index);
+                    if !decoded.is_empty() {
+                        self.ready.extend(decoded);
+                        self.position_us = time_us;
+                    }
                     if end_of_stream {
                         self.ended = true;
                     }

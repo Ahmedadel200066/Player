@@ -183,26 +183,36 @@ impl VideoSession for AndroidVideoSession {
                 } => {
                     let end_of_stream = flags & ffi::AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM != 0;
                     let config = flags & ffi::AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG != 0;
+                    // Everything read from `self` here is a plain copy, so the
+                    // decoder's buffer stays borrowed only while it is read.
+                    let layout = self.layout;
+                    let (width, height, stride, slice_height) =
+                        (self.width, self.height, self.stride, self.slice_height);
+                    let mut converted = false;
                     if !config && !end_of_stream {
-                        if self.layout.is_none() {
-                            self.read_output_format();
-                        }
-                        if let Some(layout) = self.layout {
+                        if let Some(layout) = layout {
                             color::to_rgba(
                                 layout,
                                 data,
-                                self.width,
-                                self.height,
-                                self.stride,
-                                self.slice_height,
+                                width,
+                                height,
+                                stride,
+                                slice_height,
                                 &mut rgba,
                             );
+                            converted = true;
                         }
                     }
                     self.codec.release(index);
                     if end_of_stream {
                         self.ended = true;
                         return Ok(None);
+                    }
+                    if !converted && !config && !end_of_stream {
+                        // The first frame arrives before the decoder has said
+                        // how its pictures are arranged: ask, and take the next.
+                        self.read_output_format();
+                        continue;
                     }
                     if config || rgba.is_empty() {
                         continue;
