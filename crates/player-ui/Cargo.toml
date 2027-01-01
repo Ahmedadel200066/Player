@@ -30,6 +30,7 @@ player-audio-cpal = { path = "../player-audio-cpal" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = "0.30"
+player-media-android = { path = "../player-media-android" }
 
 [package.metadata.android]
 package = "com.ahmedadel.player"

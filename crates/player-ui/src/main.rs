@@ -13,7 +13,7 @@ use player_audio_symphonia::SymphoniaEngine;
 use player_captions::{parse_srt, CueTrack};
 use player_core::{paths, Settings, Theme};
 use player_ffmpeg::FfprobeBackend;
-use player_media::{AudioEngine, AudioOutput, Backend, MediaError, NullOutput, OutputFormat};
+use player_media::{AudioEngine, AudioOutput, MediaError, NullOutput, OutputFormat, VideoSession};
 use player_overlay::CaptionLayer;
 use player_playback::{AudioPath, SyncPlayer, Tick};
 use player_ui::theme::Mode;
@@ -101,7 +101,7 @@ impl App {
             mode,
             ..ViewState::default()
         };
-        view.status = if FfmpegVideoEngine::discover().is_none() {
+        view.status = if !cfg!(target_os = "android") && FfmpegVideoEngine::discover().is_none() {
             "ffmpeg was not found next to the program".to_owned()
         } else {
             "Drop a file here, or type a path and press Open".to_owned()
@@ -116,7 +116,7 @@ impl App {
             caption_texture: None,
             caption_key: None,
             seek_to: None,
-            engine_missing: FfmpegVideoEngine::discover().is_none(),
+            engine_missing: !cfg!(target_os = "android") && FfmpegVideoEngine::discover().is_none(),
             settings_file: Some(settings_file),
         }
     }
@@ -143,39 +143,18 @@ impl App {
         if !path.exists() {
             return Err(format!("No such file: {shown}"));
         }
-        let engine = FfmpegVideoEngine::discover().ok_or_else(|| {
-            "ffmpeg was not found. Put ffmpeg.exe next to this program.".to_owned()
-        })?;
-        let probe = FfprobeBackend::discover().ok_or_else(|| {
-            "ffprobe was not found. Put ffprobe.exe next to this program.".to_owned()
-        })?;
-        let info = probe.probe(&shown).map_err(|error| error.to_string())?;
-
-        let video = engine
-            .open(&shown, from)
-            .map_err(|error| error.to_string())?;
+        let info = probe_media(&shown)?;
+        let video = open_video(&shown, from)?;
 
         let mut note = String::new();
         let audio = match &info.audio {
-            Some(audio_info) => {
-                let format = OutputFormat {
-                    sample_rate: audio_info.sample_rate.max(1),
-                    channels: audio_info.channels.max(1),
-                };
-                match open_output(format) {
-                    Ok(output) => match SymphoniaEngine.open(&shown) {
-                        Ok(source) => Some(AudioPath { source, output }),
-                        Err(error) => {
-                            note = format!("picture without sound: {error}");
-                            None
-                        }
-                    },
-                    Err(error) => {
-                        note = format!("no sound device: {error}");
-                        None
-                    }
+            Some(audio_info) => match open_audio(&shown, *audio_info) {
+                Ok(path) => Some(path),
+                Err(error) => {
+                    note = error;
+                    None
                 }
-            }
+            },
             None => {
                 note = "this file has no sound track".to_owned();
                 None
@@ -553,7 +532,74 @@ impl eframe::App for App {
     }
 }
 
-/// The sound device: the real one on Windows, a stand-in elsewhere.
+/// Read what is inside a file.
+#[cfg(not(target_os = "android"))]
+fn probe_media(source: &str) -> Result<player_media::MediaInfo, String> {
+    let probe = FfprobeBackend::discover().ok_or_else(|| {
+        "ffprobe was not found. Put ffprobe.exe next to this program.".to_owned()
+    })?;
+    probe.probe(source).map_err(|error| error.to_string())
+}
+
+/// On Android the system's own extractor reads the container: no ffprobe, and
+/// no binary to ship beside the app.
+#[cfg(target_os = "android")]
+fn probe_media(source: &str) -> Result<player_media::MediaInfo, String> {
+    use player_media::Backend;
+    player_media_android::AndroidBackend
+        .probe(source)
+        .map_err(|error| error.to_string())
+}
+
+/// Open the picture.
+#[cfg(not(target_os = "android"))]
+fn open_video(source: &str, from: Duration) -> Result<Box<dyn VideoSession>, String> {
+    let engine = FfmpegVideoEngine::discover()
+        .ok_or_else(|| "ffmpeg was not found. Put ffmpeg.exe next to this program.".to_owned())?;
+    engine.open(source, from).map_err(|error| error.to_string())
+}
+
+/// On Android MediaCodec decodes, in hardware, and the frames come back as
+/// bytes for the interface to draw.
+#[cfg(target_os = "android")]
+fn open_video(source: &str, from: Duration) -> Result<Box<dyn VideoSession>, String> {
+    player_media_android::AndroidVideoEngine
+        .open(source, from)
+        .map_err(|error| error.to_string())
+}
+
+/// Open the sound, and the device it goes to.
+#[cfg(not(target_os = "android"))]
+fn open_audio(source: &str, info: player_media::AudioInfo) -> Result<AudioPath, String> {
+    let format = OutputFormat {
+        sample_rate: info.sample_rate.max(1),
+        channels: info.channels.max(1),
+    };
+    let output = open_output(format).map_err(|error| format!("no sound device: {error}"))?;
+    let source = SymphoniaEngine
+        .open(source)
+        .map_err(|error| format!("picture without sound: {error}"))?;
+    Ok(AudioPath { source, output })
+}
+
+/// On Android the sound is decoded by MediaCodec and played by AAudio.
+#[cfg(target_os = "android")]
+fn open_audio(source: &str, info: player_media::AudioInfo) -> Result<AudioPath, String> {
+    let format = OutputFormat {
+        sample_rate: info.sample_rate.max(1),
+        channels: info.channels.max(1),
+    };
+    let output = AudioOutput::open(&player_media_android::AaudioOutput, format)
+        .map_err(|error| format!("no sound device: {error}"))?;
+    let source = player_media_android::AndroidAudioEngine
+        .open(source)
+        .map_err(|error| format!("picture without sound: {error}"))?;
+    Ok(AudioPath { source, output })
+}
+
+/// The sound device on the desktop: the real one on Windows, a stand-in
+/// elsewhere.
+#[cfg(not(target_os = "android"))]
 fn open_output(format: OutputFormat) -> Result<Box<dyn player_media::OutputStream>, MediaError> {
     #[cfg(windows)]
     {

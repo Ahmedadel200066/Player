@@ -1,0 +1,9 @@
+[package]
+name = "player-media-android"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "The Android backend: MediaCodec for picture and sound, AAudio for the speakers."
+
+[dependencies]
+player-media = { path = "../player-media" }
