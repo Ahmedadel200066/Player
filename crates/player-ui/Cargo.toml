@@ -44,3 +44,12 @@ apk_name = "player"
 build_targets = ["aarch64-linux-android"]
 min_sdk_version = 26
 target_sdk_version = 34
+
+# A debug build is what carries the debug signature an APK needs to install on
+# a phone without a release keystore, so it is optimised: a media player at
+# -O0 cannot play anything.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3

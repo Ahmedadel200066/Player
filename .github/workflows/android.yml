@@ -54,9 +54,14 @@ jobs:
         run: cargo install cargo-apk --locked
 
       - name: Build the APK
-        run: cargo apk build --manifest-path crates/player-ui/Cargo.toml --release --target aarch64-linux-android
+        # Not --release: a release APK has to be signed with a keystore of its
+        # own, and a test build only needs to install. The profile is optimised
+        # anyway (see Cargo.toml), so this is a fast binary.
+        run: cargo apk build --manifest-path crates/player-ui/Cargo.toml --target aarch64-linux-android
 
       - uses: actions/upload-artifact@v4
         with:
           name: Player-android-arm64
-          path: target/release/apk/*.apk
+          path: |
+            target/debug/apk/*.apk
+            target/release/apk/*.apk
