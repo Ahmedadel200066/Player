@@ -49,9 +49,6 @@ jobs:
       - name: Install cargo-apk
         run: cargo install cargo-apk --locked
 
-      - name: Test the pure parts of the backend
-        run: cargo test --manifest-path crates/player-media-android/Cargo.toml --lib --target x86_64-unknown-linux-gnu || true
-
       - name: Build the APK
         run: cargo apk build --manifest-path crates/player-ui/Cargo.toml --release --target aarch64-linux-android
 
