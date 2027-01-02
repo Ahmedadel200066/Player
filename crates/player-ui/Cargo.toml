@@ -7,6 +7,10 @@ edition = "2021"
 rust-version = "1.75"
 description = "A plain, temporary window so the engine can be tested. Replaced when the design arrives."
 
+[lib]
+name = "player_ui"
+crate-type = ["lib", "cdylib"]
+
 [[bin]]
 name = "player"
 path = "src/main.rs"
