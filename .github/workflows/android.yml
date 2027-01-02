@@ -12,6 +12,10 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # AAudio arrived in Android 8 (API 26), so that is the floor: linking
+      # against an older platform cannot find libaaudio at all.
+      ANDROID_PLATFORM: android-26
     steps:
       - uses: actions/checkout@v4
 
