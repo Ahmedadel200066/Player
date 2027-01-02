@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "player-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "The desktop window: a thin entry point over player-ui."
+
+[[bin]]
+name = "player"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+player-ui = { path = "../player-ui" }

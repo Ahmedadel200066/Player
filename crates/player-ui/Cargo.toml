@@ -11,10 +11,6 @@ description = "A plain, temporary window so the engine can be tested. Replaced w
 name = "player_ui"
 crate-type = ["lib", "cdylib"]
 
-[[bin]]
-name = "player"
-path = "src/main.rs"
-
 [dependencies]
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "android-native-activity"] }
 egui = "0.38"

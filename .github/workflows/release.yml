@@ -22,10 +22,10 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: crates/player-ui
+          workspaces: crates/player-desktop
 
       - name: Build the window
-        run: cargo build --release --manifest-path crates/player-ui/Cargo.toml --target-dir target/ui
+        run: cargo build --release --manifest-path crates/player-desktop/Cargo.toml --target-dir target/ui
 
       # The player needs ffmpeg to decode anything, so the zip carries one. This
       # is the LGPL build: no GPL-only parts, and its licence ships with it.
