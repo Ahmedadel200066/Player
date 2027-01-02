@@ -36,6 +36,11 @@ fn android_main(app: winit::platform::android::activity::AndroidApp) {
     );
 }
 
+/// Android never calls this: the system calls `android_main` instead. The
+/// binary target still needs a `main` to exist.
+#[cfg(target_os = "android")]
+fn main() {}
+
 #[cfg(not(target_os = "android"))]
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -148,7 +153,7 @@ impl App {
 
         let mut note = String::new();
         let audio = match &info.audio {
-            Some(audio_info) => match open_audio(&shown, *audio_info) {
+            Some(audio_info) => match open_audio(&shown, audio_info) {
                 Ok(path) => Some(path),
                 Err(error) => {
                     note = error;
@@ -570,7 +575,7 @@ fn open_video(source: &str, from: Duration) -> Result<Box<dyn VideoSession>, Str
 
 /// Open the sound, and the device it goes to.
 #[cfg(not(target_os = "android"))]
-fn open_audio(source: &str, info: player_media::AudioInfo) -> Result<AudioPath, String> {
+fn open_audio(source: &str, info: &player_media::AudioInfo) -> Result<AudioPath, String> {
     let format = OutputFormat {
         sample_rate: info.sample_rate.max(1),
         channels: info.channels.max(1),
@@ -584,7 +589,7 @@ fn open_audio(source: &str, info: player_media::AudioInfo) -> Result<AudioPath, 
 
 /// On Android the sound is decoded by MediaCodec and played by AAudio.
 #[cfg(target_os = "android")]
-fn open_audio(source: &str, info: player_media::AudioInfo) -> Result<AudioPath, String> {
+fn open_audio(source: &str, info: &player_media::AudioInfo) -> Result<AudioPath, String> {
     let format = OutputFormat {
         sample_rate: info.sample_rate.max(1),
         channels: info.channels.max(1),
